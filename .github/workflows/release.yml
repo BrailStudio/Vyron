@@ -30,7 +30,18 @@ jobs:
           }
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'npm-install.log'
+          for ($i = 1; $i -le 3; $i++) {
+            npm install --no-audit --no-fund 2>&1 | Tee-Object -FilePath $log -Append
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "npm install attempt $i failed with exit code $LASTEXITCODE"
+            Start-Sleep -Seconds 15
+          }
+          $tail = ((Get-Content $log -Tail 12) -join ' | ').Replace("%", "%25").Replace("`r", " ").Replace("`n", " ")
+          Write-Host "::error title=npm install failed::$tail"
+          exit 1
 
       - name: Typecheck
         run: npm run typecheck
