@@ -49,6 +49,8 @@ export function CreateVmPage(): JSX.Element {
   const [memory, setMemory] = useState(String(defaults.memoryMb))
   const [diskSize, setDiskSize] = useState(String(defaults.diskSizeGb))
   const [diskFormat, setDiskFormat] = useState<DiskFormat>(defaults.diskFormat)
+  const [useExistingDisk, setUseExistingDisk] = useState(false)
+  const [existingDiskPath, setExistingDiskPath] = useState('')
   const [netMode, setNetMode] = useState<NetworkMode>(defaults.networkMode)
   const [switchName, setSwitchName] = useState('')
   const [switches, setSwitches] = useState<{ name: string; type: string; status: string }[]>([])
@@ -65,7 +67,7 @@ export function CreateVmPage(): JSX.Element {
 
   const stem = safeStem(name || 'New VM')
   const vmPath = joinWin(folderRoot || '', stem)
-  const diskPath = diskOverride ?? joinWin(vmPath, `${stem}.vhdx`)
+  const diskPath = useExistingDisk ? existingDiskPath.trim() : diskOverride ?? joinWin(vmPath, `${stem}.vhdx`)
 
   const osOption = GUEST_OS_CATALOG.find((o) => o.label === osLabel) ?? GUEST_OS_CATALOG[GUEST_OS_CATALOG.length - 1]
   const versionOptions = osOption.versions
@@ -91,7 +93,8 @@ export function CreateVmPage(): JSX.Element {
     name: name.trim(),
     vmPath,
     diskPath,
-    diskSizeGb: Number(diskSize),
+    useExistingDisk,
+    diskSizeGb: useExistingDisk ? 0 : Number(diskSize),
     diskFormat,
     isoPath,
     guestOsFamily: osFamily,
@@ -133,7 +136,7 @@ export function CreateVmPage(): JSX.Element {
       if (nameErr) errs.push(nameErr)
       const folderErr = validateFolderPath(folderRoot, 'VM location')
       if (folderErr) errs.push(folderErr)
-      if (diskOverride) {
+      if (!useExistingDisk && diskOverride) {
         const diskErr = validateFolderPath(diskOverride, 'Disk file')
         if (diskErr) errs.push(diskErr)
         else if (!/\.vhdx$/i.test(diskOverride)) errs.push('The disk file must end with .vhdx.')
@@ -151,7 +154,13 @@ export function CreateVmPage(): JSX.Element {
       errs.push(...validation.errors.filter((e) => /CPU|processor|Memory|RAM|memory/i.test(e)))
     }
     if (id === 'storage') {
-      errs.push(...validation.errors.filter((e) => /disk|GB|space/i.test(e)))
+      if (useExistingDisk) {
+        const existingErr = validateFolderPath(existingDiskPath, 'Existing virtual disk')
+        if (existingErr) errs.push(existingErr)
+        else if (!/\.(vhdx|vhd)$/i.test(existingDiskPath.trim())) errs.push('The existing virtual disk must be a .vhdx or .vhd file.')
+      } else {
+        errs.push(...validation.errors.filter((e) => /disk|GB|space/i.test(e)))
+      }
     }
     if (id === 'network' && (netMode === 'external' || netMode === 'internal') && !switchName.trim()) {
       errs.push('Select or enter the name of a Hyper-V virtual switch.')
@@ -197,6 +206,11 @@ export function CreateVmPage(): JSX.Element {
     if (picked) setDiskOverride(joinWin(picked, `${stem}.vhdx`))
   }
 
+  const pickExistingDisk = async (): Promise<void> => {
+    const picked = await api.dialog.pickDisk()
+    if (picked) setExistingDiskPath(picked)
+  }
+
   const changeOs = (label: string): void => {
     const opt = GUEST_OS_CATALOG.find((o) => o.label === label)
     if (!opt) return
@@ -217,6 +231,8 @@ export function CreateVmPage(): JSX.Element {
     setMemory(String(defaults.memoryMb))
     setDiskSize(String(defaults.diskSizeGb))
     setDiskFormat(defaults.diskFormat)
+    setUseExistingDisk(false)
+    setExistingDiskPath('')
     setNetMode(defaults.networkMode)
     setSwitchName(netMode === 'default-switch' ? 'Default Switch' : '')
     setTags('')
@@ -581,41 +597,82 @@ export function CreateVmPage(): JSX.Element {
           {step === 5 ? (
             <div className="form-stack">
               <h2 className="panel-title">Virtual disk</h2>
-              <p className="panel-text">VYRON creates a VHDX virtual disk for the guest OS and your files.</p>
-              <div className="form-grid">
-                <Field label="Disk size (GB)" hint="1 to 4096 GB. This is the maximum size of the virtual disk, not the space used now.">
-                  <div className="range-row">
-                    <input type="range" min={8} max={512} step={4} value={Math.min(512, Math.max(8, Number(diskSize) || 8))} onChange={(e) => setDiskSize(e.target.value)} aria-label="Disk size slider" />
-                    <input className="input input-narrow" type="number" min={1} max={4096} step={1} value={diskSize} onChange={(e) => setDiskSize(e.target.value)} aria-label="Disk size in GB" />
+              <p className="panel-text">Create a new VHDX virtual disk, or attach a virtual disk that already exists on this PC.</p>
+              <div className="mode-list" role="radiogroup" aria-label="Disk source">
+                <label className={`mode-option ${!useExistingDisk ? 'mode-option-active' : ''}`}>
+                  <input type="radio" name="disksource" checked={!useExistingDisk} onChange={() => setUseExistingDisk(false)} />
+                  <span>
+                    <span className="mode-title">Create a new virtual disk</span>
+                    <span className="mode-short">VYRON makes a new VHDX file for the guest OS and your files.</span>
+                  </span>
+                </label>
+                <label className={`mode-option ${useExistingDisk ? 'mode-option-active' : ''}`}>
+                  <input type="radio" name="disksource" checked={useExistingDisk} onChange={() => setUseExistingDisk(true)} />
+                  <span>
+                    <span className="mode-title">Use an existing virtual disk</span>
+                    <span className="mode-short">Attach a .vhdx or .vhd you already have. The guest OS on that disk starts when you power on the VM.</span>
+                  </span>
+                </label>
+              </div>
+              {useExistingDisk ? (
+                <>
+                  <Field label="Existing virtual disk file" hint="A .vhdx or .vhd file. VYRON does not change or delete the existing disk unless you later delete the VM and its files." error={existingDiskPath.trim() ? validateFolderPath(existingDiskPath, 'Existing virtual disk') : null}>
+                    <div className="input-row">
+                      <input className="input" value={existingDiskPath} onChange={(e) => setExistingDiskPath(e.target.value)} placeholder="C:\\VMs\\MyVM\\disk.vhdx" />
+                      <Button icon="folder" onClick={() => void pickExistingDisk()}>
+                        Browse
+                      </Button>
+                    </div>
+                  </Field>
+                  {existingDiskPath.trim() && !/\.(vhdx|vhd)$/i.test(existingDiskPath.trim()) ? <Notice tone="err">The existing virtual disk must be a .vhdx or .vhd file.</Notice> : null}
+                  <Notice tone="warn">The existing disk is used in place. It is not copied. Do not attach the same disk to two running VMs at the same time.</Notice>
+                </>
+              ) : (
+                <>
+                  <div className="form-grid">
+                    <Field label="Disk size (GB)" hint="1 to 4096 GB. This is the maximum size of the virtual disk, not the space used now.">
+                      <div className="range-row">
+                        <input type="range" min={8} max={512} step={4} value={Math.min(512, Math.max(8, Number(diskSize) || 8))} onChange={(e) => setDiskSize(e.target.value)} aria-label="Disk size slider" />
+                        <input className="input input-narrow" type="number" min={1} max={4096} step={1} value={diskSize} onChange={(e) => setDiskSize(e.target.value)} aria-label="Disk size in GB" />
+                      </div>
+                    </Field>
+                    <Field label="Disk format" hint={diskFormat === 'dynamic' ? 'Dynamic: the file grows as data is written. Starts small.' : 'Fixed: the full size is allocated now. Uses the space immediately.'}>
+                      <select className="input" value={diskFormat} onChange={(e) => setDiskFormat(e.target.value as DiskFormat)}>
+                        <option value="dynamic">Dynamic (recommended)</option>
+                        <option value="fixed">Fixed size</option>
+                      </select>
+                    </Field>
                   </div>
-                </Field>
-                <Field label="Disk format" hint={diskFormat === 'dynamic' ? 'Dynamic: the file grows as data is written. Starts small.' : 'Fixed: the full size is allocated now. Uses the space immediately.'}>
-                  <select className="input" value={diskFormat} onChange={(e) => setDiskFormat(e.target.value as DiskFormat)}>
-                    <option value="dynamic">Dynamic (recommended)</option>
-                    <option value="fixed">Fixed size</option>
-                  </select>
-                </Field>
-              </div>
-              <div className="path-preview">
-                <div>
-                  <span className="path-preview-label">Disk file</span>
-                  <code className="code-inline">{diskPath}</code>
-                </div>
-                <div>
-                  <span className="path-preview-label">Free space on {readiness?.disk.drive ?? 'C:'}</span>
-                  <span className="path-preview-value">{readiness ? `${Math.round(readiness.disk.freeGb)} GB` : '—'}</span>
-                </div>
-              </div>
-              {validation.warnings.filter((w) => /disk|GB|space/i.test(w)).map((w, i) => (
-                <Notice key={i} tone="warn">
-                  {w}
-                </Notice>
-              ))}
-              {validation.errors.filter((e) => /disk|GB|space/i.test(e)).map((e, i) => (
-                <Notice key={i} tone="err">
-                  {e}
-                </Notice>
-              ))}
+                  <div className="path-preview">
+                    <div>
+                      <span className="path-preview-label">Disk file</span>
+                      <code className="code-inline">{diskPath}</code>
+                    </div>
+                    <div>
+                      <span className="path-preview-label">Free space on {readiness?.disk.drive ?? 'C:'}</span>
+                      <span className="path-preview-value">{readiness ? `${Math.round(readiness.disk.freeGb)} GB` : '—'}</span>
+                    </div>
+                  </div>
+                </>
+              )}
+              {!useExistingDisk
+                ? validation.warnings
+                    .filter((w) => /disk|GB|space/i.test(w))
+                    .map((w, i) => (
+                      <Notice key={i} tone="warn">
+                        {w}
+                      </Notice>
+                    ))
+                : null}
+              {!useExistingDisk
+                ? validation.errors
+                    .filter((e) => /disk|GB|space/i.test(e))
+                    .map((e, i) => (
+                      <Notice key={i} tone="err">
+                        {e}
+                      </Notice>
+                    ))
+                : null}
             </div>
           ) : null}
 
@@ -702,7 +759,7 @@ export function CreateVmPage(): JSX.Element {
                 <div className="review-item">
                   <span className="review-label">Disk</span>
                   <span className="review-value">
-                    {spec.diskSizeGb} GB {spec.diskFormat === 'dynamic' ? 'dynamic' : 'fixed'} VHDX
+                    {spec.useExistingDisk ? 'Existing virtual disk (attached in place)' : `${spec.diskSizeGb} GB ${spec.diskFormat === 'dynamic' ? 'dynamic' : 'fixed'} VHDX`}
                   </span>
                 </div>
                 <div className="review-item">

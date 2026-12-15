@@ -53,10 +53,14 @@ export interface VirtualMachine {
   notes: string
 }
 
+export type DashboardWidgetId = 'stats' | 'pinned' | 'recent' | 'quick' | 'readiness'
+
 export interface CreateVmSpec {
   name: string
   vmPath: string
   diskPath: string
+  /** When true, diskPath points to an existing .vhd/.vhdx that is attached instead of creating a new disk. */
+  useExistingDisk: boolean
   diskSizeGb: number
   diskFormat: DiskFormat
   isoPath: string | null
@@ -140,6 +144,8 @@ export interface UserPreferences {
   profiles: UiProfile[]
   lastUpdateCheck: string | null
   diagnosticIncludePaths: boolean
+  pinnedVmIds: string[]
+  dashboardWidgets: DashboardWidgetId[]
 }
 
 export interface PreferencesPatch {
@@ -155,6 +161,8 @@ export interface PreferencesPatch {
   profiles?: UiProfile[]
   lastUpdateCheck?: string | null
   diagnosticIncludePaths?: boolean
+  pinnedVmIds?: string[]
+  dashboardWidgets?: DashboardWidgetId[]
 }
 
 /* ---------- System readiness ---------- */
@@ -198,6 +206,8 @@ export interface BackendCapabilities {
     dragAndDrop: boolean
     seamlessMode: boolean
     startFromIso: boolean
+    existingDisk: boolean
+    exportImport: boolean
   }
 }
 
@@ -238,11 +248,21 @@ export interface AppInfo {
 
 export interface UpdateCheckResult {
   configured: boolean
-  status: 'not-configured' | 'up-to-date' | 'available'
+  status: 'not-configured' | 'up-to-date' | 'available' | 'error'
   currentVersion: string
   latestVersion: string | null
   message: string
   checkedAt: string
+  releaseUrl: string | null
+  notes: string | null
+}
+
+export interface ImportVmRequest {
+  /** Folder that contains an exported Hyper-V VM (a .vmcx file). */
+  folder: string
+  name: string
+  /** copy = import as a copy into the default VM folder. register = register in place. */
+  mode: 'copy' | 'register'
 }
 
 export interface VmAction {

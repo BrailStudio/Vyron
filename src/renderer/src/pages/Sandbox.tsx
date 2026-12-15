@@ -53,6 +53,7 @@ export function SandboxPage(): JSX.Element {
         name: name.trim(),
         vmPath,
         diskPath: joinWin(vmPath, `${stem}.vhdx`),
+        useExistingDisk: false,
         diskSizeGb: prefs.vmDefaults.diskSizeGb,
         diskFormat: prefs.vmDefaults.diskFormat,
         isoPath,

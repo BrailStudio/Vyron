@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { PreferencesPatch, UserPreferences, VirtualMachine, VMOperation } from '@shared/types'
-import { DEFAULT_APPEARANCE, DEFAULT_SHORTCUTS, DEFAULT_VM_DEFAULTS, defaultPreferences, normalizeNavOrder, isValidHex, visibleNavItems } from '@shared/defaults'
+import { DASHBOARD_WIDGETS, DEFAULT_APPEARANCE, DEFAULT_DASHBOARD_WIDGETS, DEFAULT_SHORTCUTS, DEFAULT_VM_DEFAULTS, defaultPreferences, normalizeNavOrder, isValidHex, visibleNavItems } from '@shared/defaults'
 import { dataFolder } from './logger'
 import os from 'node:os'
 
@@ -80,12 +80,32 @@ function sanitizePrefs(input: Partial<UserPreferences> | undefined): UserPrefere
     defaultVmFolder: typeof input.defaultVmFolder === 'string' && input.defaultVmFolder.trim() ? input.defaultVmFolder : base.defaultVmFolder,
     profiles: Array.isArray(input.profiles) ? input.profiles : [],
     lastUpdateCheck: input.lastUpdateCheck ?? null,
-    diagnosticIncludePaths: input.diagnosticIncludePaths ?? false
+    diagnosticIncludePaths: input.diagnosticIncludePaths ?? false,
+    pinnedVmIds: Array.isArray(input.pinnedVmIds) ? input.pinnedVmIds.filter((x): x is string => typeof x === 'string') : [],
+    dashboardWidgets: normalizeWidgets(input.dashboardWidgets)
   }
   if (!visibleNavItems(merged.appearance.navOrder, merged.appearance.hiddenNav).some((n) => n.id === merged.startupPage)) {
     merged.startupPage = 'home'
   }
   return merged
+}
+
+export function normalizeWidgets(input: unknown): UserPreferences['dashboardWidgets'] {
+  const valid = new Set(DASHBOARD_WIDGETS.map((w) => w.id))
+  const seen = new Set<string>()
+  const out: UserPreferences['dashboardWidgets'] = []
+  if (Array.isArray(input)) {
+    for (const id of input) {
+      if (typeof id === 'string' && valid.has(id as never) && !seen.has(id)) {
+        seen.add(id)
+        out.push(id as UserPreferences['dashboardWidgets'][number])
+      }
+    }
+  }
+  for (const id of DEFAULT_DASHBOARD_WIDGETS) {
+    if (!seen.has(id)) out.push(id)
+  }
+  return out
 }
 
 export function emptyStore(): StoreData {
@@ -142,6 +162,8 @@ export function applyPreferencesPatch(patch: PreferencesPatch): UserPreferences 
     ...(patch.profiles !== undefined ? { profiles: patch.profiles } : {}),
     ...(patch.lastUpdateCheck !== undefined ? { lastUpdateCheck: patch.lastUpdateCheck } : {}),
     ...(patch.diagnosticIncludePaths !== undefined ? { diagnosticIncludePaths: patch.diagnosticIncludePaths } : {}),
+    ...(patch.pinnedVmIds !== undefined ? { pinnedVmIds: patch.pinnedVmIds } : {}),
+    ...(patch.dashboardWidgets !== undefined ? { dashboardWidgets: patch.dashboardWidgets } : {}),
     appearance: { ...current.appearance, ...(patch.appearance ?? {}) }
   }
   store.preferences = sanitizePrefs(merged)

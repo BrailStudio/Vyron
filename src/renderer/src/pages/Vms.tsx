@@ -3,7 +3,7 @@ import type { VirtualMachine } from '@shared/types'
 import { NETWORK_MODE_INFO } from '@shared/defaults'
 import { useApp } from '../state/AppState'
 import { useVmAction, type VmActionController } from '../hooks/useVmAction'
-import { Button, EmptyState, IconButton, Notice, StatusPill } from '../components/ui'
+import { Button, EmptyState, ErrorBanner, Field, IconButton, Modal, Notice, StatusPill } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { api, errorText, timeAgo } from '../api'
 
@@ -20,8 +20,14 @@ function statusMatches(vm: VirtualMachine, filter: StatusFilter): boolean {
 }
 
 export function VmsPage(): JSX.Element {
-  const { vms, prefs, updatePrefs, navigate, openVm, readiness, syncVms, notify, busy } = useApp()
+  const { vms, prefs, updatePrefs, refreshVms, navigate, openVm, readiness, syncVms, notify, busy } = useApp()
   const actions = useVmAction()
+  const [showImport, setShowImport] = useState(false)
+  const [importFolder, setImportFolder] = useState('')
+  const [importName, setImportName] = useState('')
+  const [importMode, setImportMode] = useState<'copy' | 'register'>('copy')
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<StatusFilter>('all')
   const [sort, setSort] = useState<SortKey>('updated')
@@ -63,6 +69,46 @@ export function VmsPage(): JSX.Element {
     else notify('error', 'Could not refresh VM states', 'The Hyper-V backend did not respond.')
   }
 
+  const togglePin = (id: string): void => {
+    const has = prefs.pinnedVmIds.includes(id)
+    updatePrefs({ pinnedVmIds: has ? prefs.pinnedVmIds.filter((x) => x !== id) : [...prefs.pinnedVmIds, id] })
+  }
+
+  const openImport = (): void => {
+    setImportFolder('')
+    setImportName('')
+    setImportMode('copy')
+    setImportError(null)
+    setShowImport(true)
+  }
+
+  const pickImportFolder = async (): Promise<void> => {
+    const picked = await api.dialog.pickFolder()
+    if (picked) {
+      setImportFolder(picked)
+      if (!importName.trim()) {
+        const parts = picked.replace(/[\\/]+$/, '').split(/[\\/]/)
+        setImportName(parts[parts.length - 1] || 'Imported VM')
+      }
+    }
+  }
+
+  const runImport = async (): Promise<void> => {
+    if (!importFolder.trim() || !importName.trim()) return
+    setImporting(true)
+    setImportError(null)
+    try {
+      const vm = await api.vms.importVm({ folder: importFolder.trim(), name: importName.trim(), mode: importMode })
+      setShowImport(false)
+      notify('success', 'Virtual machine imported', `"${vm.name}" is in the library.`)
+      await refreshVms()
+    } catch (err) {
+      setImportError(errorText(err))
+    } finally {
+      setImporting(false)
+    }
+  }
+
   const openConsole = async (vm: VirtualMachine): Promise<void> => {
     try {
       await api.vms.openConsole(vm.id)
@@ -81,6 +127,9 @@ export function VmsPage(): JSX.Element {
         <div className="page-head-actions">
           <Button icon="refresh" onClick={() => void refresh()} busy={syncing} disabled={!caps?.detected}>
             Refresh states
+          </Button>
+          <Button icon="export" onClick={openImport} disabled={!ready} title={ready ? 'Import an exported Hyper-V VM package' : 'Needs a ready Hyper-V backend'}>
+            Import VM
           </Button>
           <Button variant="primary" icon="plus" onClick={() => navigate('create')}>
             Create VM
@@ -196,7 +245,17 @@ export function VmsPage(): JSX.Element {
                       </div>
                     </div>
                   </div>
-                  <StatusPill state={state} />
+                  <div className="vm-card-head-right" onClick={(e) => e.stopPropagation()}>
+                    <span className={prefs.pinnedVmIds.includes(vm.id) ? 'pin-active' : ''}>
+                      <IconButton
+                        icon="pin"
+                        label={prefs.pinnedVmIds.includes(vm.id) ? `Unpin ${vm.name}` : `Pin ${vm.name} to Home`}
+                        onClick={() => togglePin(vm.id)}
+                        variant="ghost"
+                      />
+                    </span>
+                    <StatusPill state={state} />
+                  </div>
                 </div>
 
                 <div className="vm-badges">
@@ -275,6 +334,52 @@ export function VmsPage(): JSX.Element {
         </div>
       )}
       {actions.dialog}
+
+      {showImport ? (
+        <Modal
+          title="Import VM package"
+          subtitle="Import a virtual machine exported from Hyper-V. Use Export in the VM details, or Hyper-V Manager, to make the package."
+          onClose={() => (importing ? undefined : setShowImport(false))}
+          size="md"
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setShowImport(false)} disabled={importing}>
+                Cancel
+              </Button>
+              <Button variant="primary" icon="export" onClick={() => void runImport()} busy={importing} disabled={!importFolder.trim() || !importName.trim()}>
+                Import VM
+              </Button>
+            </>
+          }
+        >
+          <div className="form-stack">
+            {importError ? <ErrorBanner message={importError} onRetry={() => void runImport()} /> : null}
+            <Field label="Exported VM folder" hint="Select the folder that contains the exported .vmcx configuration file and the Virtual Hard Disks folder.">
+              <div className="input-row">
+                <input className="input" value={importFolder} onChange={(e) => setImportFolder(e.target.value)} placeholder="C:\\Users\\you\\Documents\\VYRON\\Exports\\MyVM" />
+                <Button icon="folder" onClick={() => void pickImportFolder()}>
+                  Browse
+                </Button>
+              </div>
+            </Field>
+            <Field label="Name for the imported virtual machine" hint="The name must be unique on this PC. Use a new name if the original VM still exists.">
+              <input className="input" value={importName} maxLength={63} onChange={(e) => setImportName(e.target.value)} placeholder="Imported VM" />
+            </Field>
+            <Field label="Import mode">
+              <select className="input" value={importMode} onChange={(e) => setImportMode(e.target.value === 'register' ? 'register' : 'copy')}>
+                <option value="copy">Copy into my default VM folder (recommended)</option>
+                <option value="register">Register in place (keep the files where they are)</option>
+              </select>
+            </Field>
+            <Notice tone="info">
+              {importMode === 'copy'
+                ? `VYRON copies the VM and its virtual disks into: ${prefs.defaultVmFolder}`
+                : 'VYRON registers the VM at its current folder. The files are not moved or copied.'}
+            </Notice>
+            <Notice tone="warn">Only import VM packages that you trust. Guest disks and configuration files are treated as untrusted input.</Notice>
+          </div>
+        </Modal>
+      ) : null}
     </div>
   )
 }

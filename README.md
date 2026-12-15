@@ -21,7 +21,14 @@ Hyper-V, not a new hypervisor. Author: Brail Studio. Founder: Amin.
 - Edits CPU, memory, disk size (expand only), network mode and switch, attached
   ISO, tags, and notes while the VM is powered off.
 - Creates, restores, and deletes Hyper-V checkpoints.
-- Clones VMs with a new identity and an independent disk.
+- Clones VMs with a new identity and an independent disk, and exports or imports
+  VM packages (copy into the default folder, or register in place).
+- Uses an existing virtual disk (.vhdx or .vhd) as the installation source when
+  you create a VM.
+- Lets you pin VMs to Home and show, hide, or reorder dashboard widgets.
+- Checks for updates against the public GitHub release feed
+  (github.com/BrailStudio/Vyron). VYRON never downloads or installs updates by
+  itself; it points you to the release page and installer checksums.
 - Provides a Developer Sandbox with disposable VMs, a baseline checkpoint, and a
   reset workflow. VYRON never deletes non-disposable VMs or expired sandboxes
   without user confirmation.
@@ -173,5 +180,5 @@ not download updates silently.
 - Hyper-V only. No QEMU backend yet.
 - No shared folders, clipboard sync, drag and drop, or seamless mode.
 - No moving of existing VM folders from inside VYRON (Hyper-V Manager can do it).
-- The update mechanism is a status check only; no update server is configured.
+- The update check reads the public GitHub release feed. VYRON does not download or install updates itself, and it has no automatic rollback.
 - The VM console look and full-screen behavior belong to Windows VM Connect.

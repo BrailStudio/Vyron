@@ -148,7 +148,9 @@ export function buildCapabilities(raw: DetectRaw): BackendCapabilities {
       clipboard: false,
       dragAndDrop: false,
       seamlessMode: false,
-      startFromIso: true
+      startFromIso: true,
+      existingDisk: true,
+      exportImport: true
     }
   }
 }
@@ -182,7 +184,9 @@ export async function getCapabilities(): Promise<{ capabilities: BackendCapabili
         clipboard: false,
         dragAndDrop: false,
         seamlessMode: false,
-        startFromIso: true
+        startFromIso: true,
+        existingDisk: true,
+        exportImport: true
       }
     }
     return { capabilities: fallback, raw: null, error: res.error }
@@ -230,7 +234,7 @@ $name = [string]$a.name
 $vmPath = [string]$a.vmPath
 $diskPath = [string]$a.diskPath
 if (Get-VM -Name $name -ErrorAction SilentlyContinue) { throw "A Hyper-V virtual machine named '" + $name + "' already exists." }
-if (Test-Path -LiteralPath $diskPath) { throw "A disk file already exists at: " + $diskPath }
+if (-not $a.useExistingDisk) { if (Test-Path -LiteralPath $diskPath) { throw "A disk file already exists at: " + $diskPath } }
 $dirExisted = Test-Path -LiteralPath $vmPath
 New-Item -ItemType Directory -Force -Path $vmPath | Out-Null
 $diskParent = Split-Path -Parent $diskPath
@@ -241,13 +245,18 @@ try {
   $createdVm = $true
   Set-VMProcessor -VMName $name -Count ([int]$a.cpuCount) -ErrorAction Stop
   Set-VMMemory -VMName $name -DynamicMemoryEnabled $false -StartupBytes ([int64]$a.memoryMb * 1MB) -ErrorAction Stop
-  $sizeBytes = [int64]$a.diskSizeGb * 1GB
-  if ([string]$a.diskFormat -eq 'fixed') {
-    New-VHD -Path $diskPath -SizeBytes $sizeBytes -Fixed -ErrorAction Stop | Out-Null
+  if ($a.useExistingDisk) {
+    if (-not (Test-Path -LiteralPath $diskPath)) { throw ("The existing virtual disk was not found: " + $diskPath) }
+    Add-VMHardDiskDrive -VMName $name -Path $diskPath -ErrorAction Stop
   } else {
-    New-VHD -Path $diskPath -SizeBytes $sizeBytes -Dynamic -ErrorAction Stop | Out-Null
+    $sizeBytes = [int64]$a.diskSizeGb * 1GB
+    if ([string]$a.diskFormat -eq 'fixed') {
+      New-VHD -Path $diskPath -SizeBytes $sizeBytes -Fixed -ErrorAction Stop | Out-Null
+    } else {
+      New-VHD -Path $diskPath -SizeBytes $sizeBytes -Dynamic -ErrorAction Stop | Out-Null
+    }
+    Add-VMHardDiskDrive -VMName $name -Path $diskPath -ErrorAction Stop
   }
-  Add-VMHardDiskDrive -VMName $name -Path $diskPath -ErrorAction Stop
   if ($a.isoPath) {
     Add-VMDvdDrive -VMName $name -Path ([string]$a.isoPath) -ErrorAction Stop
     Set-VMBios -VMName $name -StartupOrder @('CD','IDE','LegacyNetworkAdapter','Floppy') -ErrorAction Stop | Out-Null
@@ -266,11 +275,13 @@ try {
   } else {
     Remove-VMNetworkAdapter -VMName $name -ErrorAction SilentlyContinue
   }
-  [pscustomobject]@{ name = $name; state = [string](Get-VM -Name $name).State }
+  $diskGb = 0
+  try { $diskGb = [math]::Round((Get-VHD -Path $diskPath -ErrorAction Stop).Size / 1GB) } catch {}
+  [pscustomobject]@{ name = $name; state = [string](Get-VM -Name $name).State; diskSizeGb = [int]$diskGb }
 } catch {
   $reason = $_.Exception.Message
   if ($createdVm) { try { Remove-VM -Name $name -Force -ErrorAction SilentlyContinue } catch {} }
-  try { if (Test-Path -LiteralPath $diskPath) { Remove-Item -LiteralPath $diskPath -Force -ErrorAction SilentlyContinue } } catch {}
+  try { if (-not $a.useExistingDisk) { if (Test-Path -LiteralPath $diskPath) { Remove-Item -LiteralPath $diskPath -Force -ErrorAction SilentlyContinue } } } catch {}
   if ((-not $dirExisted) -and (Test-Path -LiteralPath $vmPath)) {
     try { Remove-Item -LiteralPath $vmPath -Recurse -Force -ErrorAction SilentlyContinue } catch {}
   }
@@ -278,13 +289,14 @@ try {
 }
 `
 
-export async function backendCreateVm(spec: CreateVmSpec, capabilities: BackendCapabilities): Promise<PsResult<{ name: string; state: string }>> {
-  return runPowerShell<{ name: string; state: string }>(
+export async function backendCreateVm(spec: CreateVmSpec, capabilities: BackendCapabilities): Promise<PsResult<{ name: string; state: string; diskSizeGb?: number }>> {
+  return runPowerShell<{ name: string; state: string; diskSizeGb?: number }>(
     CREATE_BODY,
     {
       name: spec.name,
       vmPath: spec.vmPath,
       diskPath: spec.diskPath,
+      useExistingDisk: Boolean(spec.useExistingDisk),
       diskSizeGb: spec.diskSizeGb,
       diskFormat: spec.diskFormat,
       isoPath: spec.isoPath,
@@ -558,6 +570,99 @@ export async function backendCloneVm(
     { sourceName, newName, destinationPath },
     { elevated: capabilities.elevationRequired }
   )
+}
+
+/* ---------------- Export / import VM packages ---------------- */
+
+const EXPORT_BODY = `
+$name = [string]$a.name
+$vm = Get-VM -Name $name -ErrorAction Stop
+if ($vm.State -ne 'Off') { throw 'Power off the virtual machine before you export it.' }
+$dest = [string]$a.folder
+if (-not (Test-Path -LiteralPath $dest)) { New-Item -ItemType Directory -Force -Path $dest | Out-Null }
+Export-VM -VM $vm -Path $dest -ErrorAction Stop | Out-Null
+[pscustomobject]@{ path = (Join-Path $dest $name) }
+`
+
+export async function backendExportVm(name: string, folder: string, capabilities: BackendCapabilities): Promise<PsResult<{ path: string }>> {
+  return runPowerShell<{ path: string }>(EXPORT_BODY, { name, folder }, { elevated: capabilities.elevationRequired })
+}
+
+const IMPORT_BODY = `
+$folder = [string]$a.folder
+$newName = [string]$a.name
+if (-not (Test-Path -LiteralPath $folder)) { throw ('The selected folder was not found: ' + $folder) }
+$vmcx = Get-ChildItem -LiteralPath $folder -Recurse -Filter *.vmcx -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $vmcx) { throw 'No .vmcx configuration file was found. Select the folder of an exported Hyper-V virtual machine.' }
+if (Get-VM -Name $newName -ErrorAction SilentlyContinue) { throw ("A Hyper-V virtual machine named '" + $newName + "' already exists.") }
+$imported = $null
+if ([string]$a.mode -eq 'register') {
+  Import-VM -Path $vmcx.FullName -Register -ErrorAction Stop | Out-Null
+  $srcDir = Split-Path -Parent $vmcx.FullName
+  $imported = Get-VM | Where-Object { $_.Path -and ((Split-Path -Parent ([string]$_.Path)) -eq $srcDir -or [string]$_.Path -eq $srcDir) } | Select-Object -First 1
+} else {
+  $dest = [string]$a.destination
+  $newVmPath = Join-Path $dest 'Config'
+  $newVhdPath = Join-Path $dest 'Virtual Hard Disks'
+  New-Item -ItemType Directory -Force -Path $newVmPath | Out-Null
+  New-Item -ItemType Directory -Force -Path $newVhdPath | Out-Null
+  Import-VM -Path $vmcx.FullName -Copy -GenerateNewId -VirtualMachinePath $newVmPath -VhdDestinationPath $newVhdPath -ErrorAction Stop | Out-Null
+  $imported = Get-VM | Where-Object { $_.Path -like ($newVmPath + '*') } | Select-Object -First 1
+}
+if (-not $imported) { throw 'The import finished, but VYRON could not find the registered virtual machine.' }
+Rename-VM -VM $imported -NewName $newName -ErrorAction Stop
+$vm = Get-VM -Name $newName -ErrorAction Stop
+$disk = Get-VMHardDiskDrive -VMName $newName -ErrorAction SilentlyContinue | Select-Object -First 1
+$diskPath = if ($disk) { [string]$disk.Path } else { '' }
+$diskGb = 0
+if ($diskPath -and (Test-Path -LiteralPath $diskPath)) { try { $diskGb = [math]::Round((Get-VHD -Path $diskPath -ErrorAction Stop).Size / 1GB) } catch {} }
+$nic = Get-VMNetworkAdapter -VMName $newName -ErrorAction SilentlyContinue | Select-Object -First 1
+$switchName = ''
+$netMode = 'none'
+if ($nic) {
+  $switchName = [string]$nic.SwitchName
+  if ($switchName) {
+    $netMode = 'external'
+    if ($switchName -eq 'Default Switch') { $netMode = 'default-switch' }
+    else {
+      $sw = Get-VMSwitch -Name $switchName -ErrorAction SilentlyContinue
+      if ($sw -and ([string]$sw.SwitchType -eq 'Internal')) { $netMode = 'internal' }
+    }
+  }
+}
+[pscustomobject]@{
+  name = $newName
+  vmPath = ([string]$vm.Path)
+  diskPath = $diskPath
+  diskSizeGb = [int]$diskGb
+  cpuCount = [int]$vm.ProcessorCount
+  memoryMb = [int]([int64]$vm.MemoryStartup / 1MB)
+  switchName = $switchName
+  networkMode = $netMode
+  state = [string]$vm.State
+}
+`
+
+export interface ImportVmRaw {
+  name: string
+  vmPath: string
+  diskPath: string
+  diskSizeGb: number
+  cpuCount: number
+  memoryMb: number
+  switchName: string
+  networkMode: string
+  state: string
+}
+
+export async function backendImportVm(
+  folder: string,
+  newName: string,
+  mode: 'copy' | 'register',
+  destination: string,
+  capabilities: BackendCapabilities
+): Promise<PsResult<ImportVmRaw>> {
+  return runPowerShell<ImportVmRaw>(IMPORT_BODY, { folder, name: newName, mode, destination }, { elevated: capabilities.elevationRequired })
 }
 
 /* ---------------- Console ---------------- */

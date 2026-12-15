@@ -61,6 +61,8 @@ function applyLocalPrefs(current: UserPreferences, patch: PreferencesPatch): Use
     ...(patch.profiles !== undefined ? { profiles: patch.profiles } : {}),
     ...(patch.lastUpdateCheck !== undefined ? { lastUpdateCheck: patch.lastUpdateCheck } : {}),
     ...(patch.diagnosticIncludePaths !== undefined ? { diagnosticIncludePaths: patch.diagnosticIncludePaths } : {}),
+    ...(patch.pinnedVmIds !== undefined ? { pinnedVmIds: patch.pinnedVmIds } : {}),
+    ...(patch.dashboardWidgets !== undefined ? { dashboardWidgets: patch.dashboardWidgets } : {}),
     appearance: { ...current.appearance, ...(patch.appearance ?? {}) }
   }
 }
@@ -102,6 +104,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
 
   const notify = useCallback(
     (kind: ToastItem['kind'], message: string, detail?: string) => {
+      if (kind !== 'error' && !prefsRef.current.notifications) return
       const id = toastSeq.current++
       setToasts((t) => [...t.slice(-4), { id, kind, message, detail }])
       const ms = kind === 'error' ? 10000 : 5000

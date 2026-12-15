@@ -5,6 +5,7 @@ import type {
   CreateVmSpec,
   DeleteVmOptions,
   DiagnosticExport,
+  ImportVmRequest,
   PreferencesPatch,
   ReadinessReport,
   UninstallScope,
@@ -56,6 +57,8 @@ export interface VyronApi {
     setBaseline(id: string): Promise<CheckpointInfo[]>
     resetSandbox(id: string): Promise<VirtualMachine>
     clone(id: string, name: string, options: { linkDisk: boolean }): Promise<VirtualMachine>
+    exportVm(id: string, folder: string): Promise<{ path: string }>
+    importVm(request: ImportVmRequest): Promise<VirtualMachine>
   }
   activity: {
     list(): Promise<VMOperation[]>
@@ -74,6 +77,7 @@ export interface VyronApi {
   }
   dialog: {
     pickIso(): Promise<string | null>
+    pickDisk(): Promise<string | null>
     pickFolder(defaultPath?: string): Promise<string | null>
   }
   window: {

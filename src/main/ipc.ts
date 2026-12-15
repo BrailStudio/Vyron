@@ -10,6 +10,7 @@ import type {
   CreateVmSpec,
   DeleteVmOptions,
   DiagnosticExport,
+  ImportVmRequest,
   PreferencesPatch,
   ReadinessReport,
   UninstallScope,
@@ -19,7 +20,7 @@ import type {
   VMOperation,
   VmConfigUpdate
 } from '@shared/types'
-import { validateConfigUpdate, validateCreateSpec, validateVmName, type HostLimits } from '@shared/validate'
+import { validateConfigUpdate, validateCreateSpec, validateFolderPath, validateVmName, type HostLimits } from '@shared/validate'
 import { APP_AUTHOR, APP_FOUNDER, APP_NAME, APP_TAGLINE, APP_VERSION, CHANGELOG } from '@shared/defaults'
 import * as store from './store'
 import * as hyperv from './backend/hyperv'
@@ -136,8 +137,15 @@ function uniqueFolderName(base: string, parent: string): string {
   return candidate
 }
 
-function safeFileStem(name: string): string {
-  return name.trim().replace(/[<>:"/\\|?*]/g, '_').replace(/\s+/g, ' ')
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0)
+  const pb = b.split(/[.-]/).map((x) => Number.parseInt(x, 10) || 0)
+  const len = Math.max(pa.length, pb.length)
+  for (let i = 0; i < len; i += 1) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (d !== 0) return d > 0 ? 1 : -1
+  }
+  return 0
 }
 
 export function registerIpc(): void {
@@ -200,6 +208,17 @@ export function registerIpc(): void {
     return res.filePaths[0]
   })
 
+  ipcMain.handle('dialog:disk', async (): Promise<string | null> => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Select an existing virtual disk',
+      properties: ['openFile'],
+      filters: [{ name: 'Virtual disks', extensions: ['vhdx', 'vhd'] }]
+    })
+    if (res.canceled || !res.filePaths[0]) return null
+    return res.filePaths[0]
+  })
+
   ipcMain.handle('dialog:folder', async (_e, defaultPath?: string): Promise<string | null> => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const res = await dialog.showOpenDialog(win, {
@@ -249,6 +268,7 @@ export function registerIpc(): void {
     }
     const spec: CreateVmSpec = {
       ...rawSpec,
+      useExistingDisk: Boolean(rawSpec.useExistingDisk),
       name: rawSpec.name.trim(),
       vmPath: rawSpec.vmPath.trim(),
       diskPath: rawSpec.diskPath.trim(),
@@ -291,7 +311,7 @@ export function registerIpc(): void {
           guestOsVersion: spec.guestOsVersion,
           vmPath: spec.vmPath,
           diskPath: spec.diskPath,
-          diskSizeGb: spec.diskSizeGb,
+          diskSizeGb: spec.useExistingDisk && res.data.diskSizeGb && res.data.diskSizeGb > 0 ? res.data.diskSizeGb : spec.useExistingDisk ? 0 : spec.diskSizeGb,
           diskFormat: spec.diskFormat,
           isoPath: spec.isoPath,
           cpuCount: spec.cpuCount,
@@ -639,6 +659,99 @@ export function registerIpc(): void {
     )
   })
 
+  /* ---------------- Export / import ---------------- */
+
+  ipcMain.handle('vms:export', async (_e, id: string, folder: string): Promise<{ path: string }> => {
+    const caps = (await getCaps(true)).capabilities
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.features.exportImport) throw new Error('This backend does not support VM export.')
+    const vm = requireVm(id)
+    const folderError = validateFolderPath(folder, 'Export folder')
+    if (folderError) throw new Error(folderError)
+    if (vm.lastKnownState !== 'stopped' && vm.lastKnownState !== 'unknown') {
+      throw new Error('Power off the virtual machine before you export it.')
+    }
+    return runOp(
+      { vmId: vm.id, vmName: vm.name, operationType: 'export-vm', summary: `Export "${vm.name}" to a VM package` },
+      async () => {
+        const res = await hyperv.backendExportVm(vm.name, folder, caps)
+        if (!res.ok || !res.data) {
+          log('ERROR', 'Hyper-V export failed', `${res.error}\n${res.detail ?? ''}`)
+          throw new Error(res.error ?? 'Hyper-V could not export the virtual machine.')
+        }
+        return { path: res.data.path || path.join(folder, vm.name) }
+      }
+    )
+  })
+
+  ipcMain.handle('vms:import', async (_e, request: ImportVmRequest): Promise<VirtualMachine> => {
+    const caps = (await getCaps(true)).capabilities
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.features.exportImport) throw new Error('This backend does not support VM import.')
+    const folder = String(request?.folder ?? '').trim()
+    const folderError = validateFolderPath(folder, 'Import folder')
+    if (folderError) throw new Error(folderError)
+    const mode = request.mode === 'register' ? 'register' : 'copy'
+    const newName = String(request.name ?? '').trim()
+    const existing = store.loadStore().vms
+    const nameError = validateVmName(newName, existing)
+    if (nameError) throw new Error(nameError)
+    const prefs = store.getPreferences()
+    const dest = uniqueFolderName(newName, prefs.defaultVmFolder)
+    const id = randomUUID()
+
+    return runOp(
+      { vmId: id, vmName: newName, operationType: 'import-vm', summary: `Import VM package as "${newName}" (${mode})` },
+      async () => {
+        const list = await hyperv.listBackendVms()
+        if (list.ok && list.data?.some((v) => v.name.toLowerCase() === newName.toLowerCase())) {
+          throw new Error(`A Hyper-V virtual machine named "${newName}" already exists. Choose another name.`)
+        }
+        const res = await hyperv.backendImportVm(folder, newName, mode, dest, caps)
+        if (!res.ok || !res.data) {
+          log('ERROR', 'Hyper-V import failed', `${res.error}\n${res.detail ?? ''}`)
+          throw new Error(res.error ?? 'Hyper-V could not import the virtual machine.')
+        }
+        const raw = res.data
+        const netMode: VirtualMachine['network']['mode'] =
+          raw.networkMode === 'default-switch' || raw.networkMode === 'external' || raw.networkMode === 'internal' || raw.networkMode === 'none'
+            ? raw.networkMode
+            : raw.switchName
+              ? 'external'
+              : 'none'
+        const timestamp = nowIso()
+        const vm: VirtualMachine = {
+          id,
+          name: newName,
+          backend: 'hyperv',
+          guestOsFamily: 'other',
+          guestOsLabel: 'Imported VM',
+          guestOsVersion: '',
+          vmPath: raw.vmPath || (mode === 'copy' ? path.join(dest, 'Config') : folder),
+          diskPath: raw.diskPath || '',
+          diskSizeGb: Number(raw.diskSizeGb) || 0,
+          diskFormat: 'dynamic',
+          isoPath: null,
+          cpuCount: Math.max(1, Number(raw.cpuCount) || 1),
+          memoryMb: Math.max(512, Number(raw.memoryMb) || 512),
+          network: { mode: netMode, switchName: raw.switchName || (netMode === 'default-switch' ? 'Default Switch' : '') },
+          display: { width: 1280, height: 800 },
+          integration: { sharedFolderHostPath: null, clipboard: false },
+          tags: ['imported'],
+          isDisposable: false,
+          expiresAt: null,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          lastKnownState: hyperv.mapState(raw.state),
+          notes: `Imported from ${folder}`
+        }
+        store.upsertVm(vm)
+        emitVms()
+        return vm
+      }
+    )
+  })
+
   /* ---------------- Activity ---------------- */
 
   ipcMain.handle('activity:list', async (): Promise<VMOperation[]> => store.loadStore().operations.slice().reverse())
@@ -743,14 +856,63 @@ export function registerIpc(): void {
   ipcMain.handle('updates:check', async (): Promise<UpdateCheckResult> => {
     const checkedAt = nowIso()
     store.applyPreferencesPatch({ lastUpdateCheck: checkedAt })
-    return {
-      configured: false,
-      status: 'not-configured',
+    const repo = 'BrailStudio/Vyron'
+    const base = {
+      configured: true,
       currentVersion: APP_VERSION,
+      checkedAt,
+      releaseUrl: `https://github.com/${repo}/releases`
+    }
+    const fail = (message: string): UpdateCheckResult => ({
+      ...base,
+      status: 'error',
       latestVersion: null,
-      message:
-        'No update server is configured in this build. VYRON never installs unsigned packages. Configure a signed update feed before distribution.',
-      checkedAt
+      notes: null,
+      message
+    })
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 12000)
+      let res: Response
+      try {
+        res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+          headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'VYRON' },
+          signal: controller.signal
+        })
+      } finally {
+        clearTimeout(timer)
+      }
+      if (res.status === 404) {
+        return {
+          ...base,
+          status: 'not-configured',
+          latestVersion: null,
+          notes: null,
+          message: 'No published release was found on the VYRON release feed yet.'
+        }
+      }
+      if (!res.ok) return fail(`The release feed responded with HTTP ${res.status}. Try again later.`)
+      const data = (await res.json()) as { tag_name?: string; html_url?: string; body?: string; draft?: boolean; prerelease?: boolean }
+      if (data.draft || data.prerelease || !data.tag_name) {
+        return { ...base, status: 'not-configured', latestVersion: null, notes: null, message: 'The latest release on the feed is not a stable published version.' }
+      }
+      const latest = data.tag_name.replace(/^v/i, '')
+      const cmp = compareVersions(latest, APP_VERSION)
+      return {
+        ...base,
+        status: cmp > 0 ? 'available' : 'up-to-date',
+        latestVersion: latest,
+        releaseUrl: data.html_url ?? base.releaseUrl,
+        notes: data.body ?? null,
+        message:
+          cmp > 0
+            ? `VYRON ${latest} is available. Open the release page and download the installer from GitHub. VYRON does not download or install updates by itself, so you can check the checksum and signature first.`
+            : `You have the latest stable version (${APP_VERSION}).`
+      }
+    } catch (err) {
+      const msg = err instanceof Error && err.name === 'AbortError' ? 'The update check timed out.' : 'VYRON could not reach the release feed. Check your internet connection.'
+      log('WARN', 'Update check failed', err instanceof Error ? err.message : String(err))
+      return fail(msg)
     }
   })
 

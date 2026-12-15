@@ -26,7 +26,10 @@ const TABS = [
   { id: 'appearance', label: 'Appearance' },
   { id: 'virtualization', label: 'Virtualization' },
   { id: 'defaults', label: 'VM Defaults & Storage' },
+  { id: 'networking', label: 'Networking' },
+  { id: 'integrations', label: 'Integrations' },
   { id: 'shortcuts', label: 'Shortcuts' },
+  { id: 'notifications', label: 'Notifications' },
   { id: 'privacy', label: 'Privacy & Updates' },
   { id: 'about', label: 'About' }
 ]
@@ -109,7 +112,10 @@ export function SettingsPage(): JSX.Element {
         {tab === 'appearance' ? <AppearanceTab /> : null}
         {tab === 'virtualization' ? <VirtualizationTab /> : null}
         {tab === 'defaults' ? <DefaultsTab /> : null}
+        {tab === 'networking' ? <NetworkingTab /> : null}
+        {tab === 'integrations' ? <IntegrationsTab /> : null}
         {tab === 'shortcuts' ? <ShortcutsTab /> : null}
+        {tab === 'notifications' ? <NotificationsTab /> : null}
         {tab === 'privacy' ? <PrivacyTab /> : null}
         {tab === 'about' ? <AboutTab /> : null}
       </div>
@@ -167,10 +173,6 @@ function GeneralTab({ onOpenTab }: { onOpenTab: (id: string) => void }): JSX.Ele
         <Notice tone="info">
           Deleting VM files, restoring checkpoints, and removing VM registrations always ask for confirmation. They cannot be turned off.
         </Notice>
-      </SectionCard>
-
-      <SectionCard title="Notifications" subtitle="In-app messages in the corner of the window.">
-        <Toggle checked={prefs.notifications} onChange={(v) => updatePrefs({ notifications: v })} label="Show in-app notifications" description="Show success, information, and error messages after operations." />
       </SectionCard>
 
       <SectionCard title="Keyboard shortcuts" subtitle="Navigate VYRON without the mouse.">
@@ -480,6 +482,8 @@ const FEATURE_ROWS: { key: keyof BackendCapabilities['features']; label: string;
   { key: 'configEdit', label: 'Edit CPU, memory, disk, network', note: 'Only while the VM is powered off.' },
   { key: 'diskExpand', label: 'Expand virtual disk', note: 'Expand only. The guest filesystem must also support it.' },
   { key: 'startFromIso', label: 'Install from a user-provided ISO', note: 'Attached as a virtual DVD drive.' },
+  { key: 'existingDisk', label: 'Use an existing virtual disk', note: 'Attaches an existing .vhdx or .vhd in place.' },
+  { key: 'exportImport', label: 'Export and import VM packages', note: 'Uses Export-VM and Import-VM. Export needs a powered-off VM.' },
   { key: 'console', label: 'VM console', note: 'Needs vmconnect.exe from Hyper-V Management Tools.' },
   { key: 'sharedFolders', label: 'Shared folders', note: 'Not provided by the Hyper-V backend.' },
   { key: 'clipboard', label: 'Clipboard sharing', note: 'Not provided by the Hyper-V backend.' },
@@ -847,6 +851,213 @@ function ShortcutsTab(): JSX.Element {
           })}
         </ul>
         <Notice tone="info">Shortcuts work when you are not typing in a text field. If two actions use the same keys, VYRON warns you before it saves.</Notice>
+      </SectionCard>
+    </div>
+  )
+}
+
+/* ---------------- Networking ---------------- */
+
+function NetworkingTab(): JSX.Element {
+  const { prefs, updatePrefs, readiness, notify } = useApp()
+  const caps = readiness?.backend ?? null
+  const [switches, setSwitches] = useState<{ name: string; type: string; status: string }[]>([])
+  const [switchError, setSwitchError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const loadSwitches = (): void => {
+    setLoading(true)
+    api.system
+      .switches()
+      .then((res) => {
+        if (res.ok) {
+          setSwitches(res.switches)
+          setSwitchError(null)
+        } else {
+          setSwitches([])
+          setSwitchError(res.error ?? 'Could not read virtual switches.')
+        }
+      })
+      .catch((err) => setSwitchError(errorText(err)))
+      .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    if (caps?.detected) loadSwitches()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caps?.detected])
+
+  const mode = prefs.vmDefaults.networkMode
+
+  return (
+    <div className="settings-stack">
+      <SectionCard title="Default network mode" subtitle="Pre-selected in the Create VM wizard and the Developer Sandbox.">
+        <Field label="Network mode for new VMs" hint={NETWORK_MODE_INFO[mode].short}>
+          <select
+            className="input"
+            value={mode}
+            onChange={(e) => {
+              updatePrefs({ vmDefaults: { networkMode: e.target.value as NetworkMode } })
+              notify('info', 'Default network mode saved', NETWORK_MODE_INFO[e.target.value as NetworkMode].label)
+            }}
+          >
+            {(Object.keys(NETWORK_MODE_INFO) as NetworkMode[]).map((m) => (
+              <option key={m} value={m}>
+                {NETWORK_MODE_INFO[m].label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Notice tone="info">{NETWORK_MODE_INFO[mode].detail}</Notice>
+        <p className="panel-text">
+          VYRON does not create, change, or delete Hyper-V virtual switches. Create External (bridged) and Internal (host-only) switches in
+          Windows Hyper-V Manager, then select them in the wizard or in the VM settings. VYRON adds no hidden port forwarding and no
+          covert network exposure.
+        </p>
+      </SectionCard>
+
+      <SectionCard
+        title="Hyper-V virtual switches"
+        subtitle="Switches found on this PC. Read-only."
+        actions={
+          <Button size="sm" icon="refresh" onClick={loadSwitches} busy={loading} disabled={!caps?.detected}>
+            Refresh
+          </Button>
+        }
+      >
+        {!caps?.detected ? (
+          <Notice tone="info">Hyper-V tools are not available on this PC, so VYRON cannot list virtual switches.</Notice>
+        ) : switchError ? (
+          <ErrorBanner message={switchError} onRetry={loadSwitches} />
+        ) : switches.length === 0 ? (
+          <p className="muted">No virtual switches found. Create them in Hyper-V Manager, then select Refresh.</p>
+        ) : (
+          <ul className="switch-list">
+            {switches.map((s) => (
+              <li key={s.name}>
+                <span className="switch-name">{s.name}</span>
+                <span className="badge badge-info">{s.type}</span>
+                {s.status ? <span className="muted">{s.status}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </SectionCard>
+    </div>
+  )
+}
+
+/* ---------------- Integrations ---------------- */
+
+const INTEGRATION_ROWS: { key: keyof BackendCapabilities['features']; label: string; detail: string }[] = [
+  {
+    key: 'sharedFolders',
+    label: 'Shared folders',
+    detail: 'Needs a backend and guest tools that expose a chosen host folder. The Hyper-V backend in VYRON does not provide this, and VYRON does not grant broad host filesystem access by default.'
+  },
+  {
+    key: 'clipboard',
+    label: 'Clipboard sharing',
+    detail: 'Needs guest integration that the Hyper-V backend in VYRON does not provide. Copy and paste inside the VM Connect window follows Windows VM Connect behavior.'
+  },
+  {
+    key: 'dragAndDrop',
+    label: 'Drag and drop files',
+    detail: 'Not provided by the Hyper-V backend in VYRON.'
+  },
+  {
+    key: 'seamlessMode',
+    label: 'Seamless (coherence) mode',
+    detail: 'Not provided by the Hyper-V backend in VYRON. The VM runs in its own VM Connect window.'
+  }
+]
+
+function IntegrationsTab(): JSX.Element {
+  const { readiness, vms } = useApp()
+  const caps = readiness?.backend ?? null
+  const anyEnabled = INTEGRATION_ROWS.some((row) => Boolean(caps?.features[row.key]))
+
+  return (
+    <div className="settings-stack">
+      <SectionCard title="Guest integration" subtitle="What the selected backend can do between the host and the guest.">
+        <Notice tone={anyEnabled ? 'ok' : 'info'} icon="lock">
+          {anyEnabled
+            ? 'Some integration features are available on this PC. VYRON enables only the ones the backend reports as supported.'
+            : 'This backend provides no host-guest integration features. VYRON shows them as unavailable and does not fake them. VM data moves through networks or drives you attach to the VM.'}
+        </Notice>
+        <table className="matrix-table">
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>Status</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {INTEGRATION_ROWS.map((row) => {
+              const supported = Boolean(caps?.features[row.key])
+              return (
+                <tr key={row.key}>
+                  <td>{row.label}</td>
+                  <td>
+                    <span className={`cap-pill ${supported ? 'cap-yes' : 'cap-no'}`}>
+                      <Icon name={supported ? 'check' : 'x'} size={13} /> {supported ? 'Available' : 'Not available'}
+                    </span>
+                  </td>
+                  <td className="muted">{row.detail}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </SectionCard>
+
+      <SectionCard title="Permission boundaries" subtitle="What VYRON does and does not share with guests.">
+        <ul className="plain-list feature-list">
+          <li>VYRON never shares a host folder with a guest unless a supported integration feature lets you select that exact folder.</li>
+          <li>Host credentials, VYRON preferences, logs, and other VMs are never exposed to a guest.</li>
+          <li>Network access follows the switch you choose in the VM settings. Nothing is forwarded without your choice.</li>
+          <li>The VM Connect console shows only the selected VM display and keyboard input.</li>
+        </ul>
+      </SectionCard>
+
+      <SectionCard title="Your virtual machines" subtitle="Integration state for each VM in the library.">
+        {vms.length === 0 ? (
+          <p className="muted">No virtual machines yet.</p>
+        ) : (
+          <ul className="switch-list">
+            {vms.map((v) => (
+              <li key={v.id}>
+                <span className="switch-name">{v.name}</span>
+                <span className="muted">
+                  Shared folder: {v.integration.sharedFolderHostPath ?? 'none'} · Clipboard sharing: {caps?.features.clipboard && v.integration.clipboard ? 'on' : 'off'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SectionCard>
+    </div>
+  )
+}
+
+/* ---------------- Notifications ---------------- */
+
+function NotificationsTab(): JSX.Element {
+  const { prefs, updatePrefs } = useApp()
+  return (
+    <div className="settings-stack">
+      <SectionCard title="In-app notifications" subtitle="Short messages in the corner of the window.">
+        <Toggle
+          checked={prefs.notifications}
+          onChange={(v) => updatePrefs({ notifications: v })}
+          label="Show success and information notifications"
+          description="Error messages always show so you never miss a failure."
+        />
+        <Notice tone="info">
+          VYRON sends no desktop notifications and no emails. Notifications appear only inside the VYRON window, and the full history is
+          always in Activity / Logs.
+        </Notice>
       </SectionCard>
     </div>
   )

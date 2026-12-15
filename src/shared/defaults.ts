@@ -1,5 +1,6 @@
 import type {
   AppearancePreferences,
+  DashboardWidgetId,
   GuestOsFamily,
   NavId,
   NetworkMode,
@@ -46,6 +47,16 @@ export const NAV_ITEMS: NavItem[] = [
 ]
 
 export const DEFAULT_NAV_ORDER: NavId[] = NAV_ITEMS.map((n) => n.id)
+
+export const DASHBOARD_WIDGETS: { id: DashboardWidgetId; label: string; description: string }[] = [
+  { id: 'stats', label: 'System summary', description: 'Readiness, VM count, memory, and free disk.' },
+  { id: 'pinned', label: 'Pinned VMs', description: 'Virtual machines you pin for quick access.' },
+  { id: 'recent', label: 'Recent virtual machines', description: 'The VMs you changed most recently.' },
+  { id: 'quick', label: 'Quick actions', description: 'Create a VM, open the sandbox, logs, and help.' },
+  { id: 'readiness', label: 'System readiness', description: 'Every readiness check with its result.' }
+]
+
+export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetId[] = DASHBOARD_WIDGETS.map((w) => w.id)
 
 export const DEFAULT_SHORTCUTS: Record<string, string> = {
   'nav.home': 'Alt+1',
@@ -117,7 +128,9 @@ export function defaultPreferences(defaultVmFolder: string): UserPreferences {
     defaultVmFolder,
     profiles: [],
     lastUpdateCheck: null,
-    diagnosticIncludePaths: false
+    diagnosticIncludePaths: false,
+    pinnedVmIds: [],
+    dashboardWidgets: [...DEFAULT_DASHBOARD_WIDGETS]
   }
 }
 
@@ -219,7 +232,14 @@ export function rgbToHex(r: number, g: number, b: number): string {
   return '#' + [r, g, b].map((n) => clamp(n).toString(16).padStart(2, '0')).join('').toUpperCase()
 }
 
-export function formatShortcut(event: KeyboardEvent): string {
+export interface ShortcutEventLike {
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  key: string
+}
+
+export function formatShortcut(event: ShortcutEventLike): string {
   const mods: string[] = []
   if (event.ctrlKey) mods.push('Ctrl')
   if (event.altKey) mods.push('Alt')
@@ -228,6 +248,6 @@ export function formatShortcut(event: KeyboardEvent): string {
   return [...mods, key].join('+')
 }
 
-export function matchShortcut(event: KeyboardEvent, binding: string): boolean {
+export function matchShortcut(event: ShortcutEventLike, binding: string): boolean {
   return formatShortcut(event) === binding
 }

@@ -41,19 +41,12 @@ export interface HostLimits {
   freeDiskGb: number
 }
 
-export function validateResources(
-  cpuCount: number,
-  memoryMb: number,
-  diskSizeGb: number,
-  host: HostLimits | null
-): ValidationResult {
+export function validateCpuMemory(cpuCount: number, memoryMb: number, host: HostLimits | null): ValidationResult {
   const errors: string[] = []
   const warnings: string[] = []
 
   if (!Number.isInteger(cpuCount) || cpuCount < 1) errors.push('CPU cores must be a whole number of at least 1.')
   if (!Number.isInteger(memoryMb) || memoryMb < 512) errors.push('Memory must be a whole number of at least 512 MB.')
-  if (!Number.isFinite(diskSizeGb) || diskSizeGb < 1) errors.push('Disk size must be at least 1 GB.')
-  if (diskSizeGb > 4096) errors.push('Disk size can be at most 4096 GB.')
 
   if (host) {
     const maxCpu = Math.max(1, host.logicalProcessors)
@@ -79,17 +72,41 @@ export function validateResources(
         )
       }
     }
-    if (diskSizeGb > host.freeDiskGb && Number.isFinite(diskSizeGb)) {
+  }
+
+  return { errors, warnings }
+}
+
+export function validateDiskSize(diskSizeGb: number, host: HostLimits | null): ValidationResult {
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (!Number.isFinite(diskSizeGb) || diskSizeGb < 1) errors.push('Disk size must be at least 1 GB.')
+  if (diskSizeGb > 4096) errors.push('Disk size can be at most 4096 GB.')
+  if (host) {
+    if (diskSizeGb > host.freeDiskGb && Number.isFinite(diskSizeGb) && diskSizeGb >= 1) {
       errors.push(
         `Disk size (${diskSizeGb} GB) is larger than the ${Math.round(host.freeDiskGb)} GB free on this drive. Free space or choose a smaller disk.`
       )
-    } else if (host.freeDiskGb - diskSizeGb < 10 && Number.isFinite(diskSizeGb)) {
+    } else if (host.freeDiskGb - diskSizeGb < 10 && Number.isFinite(diskSizeGb) && diskSizeGb >= 1) {
       warnings.push(`Less than 10 GB will remain free after the disk is created (${Math.round(host.freeDiskGb - diskSizeGb)} GB).`)
     }
     if (host.freeDiskGb < 20) warnings.push('This drive has less than 20 GB free. VM files need space to grow.')
   }
-
   return { errors, warnings }
+}
+
+export function validateResources(
+  cpuCount: number,
+  memoryMb: number,
+  diskSizeGb: number,
+  host: HostLimits | null
+): ValidationResult {
+  const cpuMem = validateCpuMemory(cpuCount, memoryMb, host)
+  const disk = validateDiskSize(diskSizeGb, host)
+  return {
+    errors: [...cpuMem.errors, ...disk.errors],
+    warnings: [...cpuMem.warnings, ...disk.warnings]
+  }
 }
 
 export function validateCreateSpec(
@@ -105,8 +122,14 @@ export function validateCreateSpec(
 
   const vmPathError = validateFolderPath(spec.vmPath, 'VM folder')
   if (vmPathError) errors.push(vmPathError)
-  const diskPathError = validateFolderPath(spec.diskPath, 'Disk file')
+  const diskPathError = validateFolderPath(spec.diskPath, spec.useExistingDisk ? 'Existing virtual disk' : 'Disk file')
   if (diskPathError) errors.push(diskPathError)
+
+  if (spec.useExistingDisk) {
+    if (!diskPathError && !/\.(vhdx|vhd)$/i.test(spec.diskPath)) {
+      errors.push('An existing virtual disk must be a .vhdx or .vhd file.')
+    }
+  }
 
   if (spec.isoPath) {
     const isoError = validateFolderPath(spec.isoPath, 'ISO file')
@@ -114,12 +137,21 @@ export function validateCreateSpec(
     else if (!/\.iso$/i.test(spec.isoPath)) errors.push('Installation media must be an .iso file.')
   }
 
-  const res = validateResources(spec.cpuCount, spec.memoryMb, spec.diskSizeGb, host)
-  errors.push(...res.errors)
-  warnings.push(...res.warnings)
+  const cpuMem = validateCpuMemory(spec.cpuCount, spec.memoryMb, host)
+  errors.push(...cpuMem.errors)
+  warnings.push(...cpuMem.warnings)
+
+  if (!spec.useExistingDisk) {
+    const disk = validateDiskSize(spec.diskSizeGb, host)
+    errors.push(...disk.errors)
+    warnings.push(...disk.warnings)
+  }
 
   if (spec.isoPath && /\.iso$/i.test(spec.isoPath)) {
     warnings.push('Check that you are allowed to use this installation image. OS licenses are your responsibility.')
+  }
+  if (spec.useExistingDisk) {
+    warnings.push('VYRON attaches the existing disk as it is. The guest OS already on that disk starts when you power on the VM.')
   }
   if (spec.isDisposable && !spec.expiresAt) {
     warnings.push('This sandbox has no expiry date. You can delete it manually at any time.')
@@ -140,8 +172,13 @@ export function validateConfigUpdate(
   if (patch.diskSizeGb !== undefined && patch.diskSizeGb < vm.diskSizeGb) {
     errors.push(`A virtual disk cannot be made smaller (current size: ${vm.diskSizeGb} GB).`)
   }
-  const res = validateResources(cpu, mem, disk, host)
-  errors.push(...res.errors)
-  warnings.push(...res.warnings)
+  const cpuMem = validateCpuMemory(cpu, mem, host)
+  errors.push(...cpuMem.errors)
+  warnings.push(...cpuMem.warnings)
+  if (patch.diskSizeGb !== undefined && patch.diskSizeGb !== vm.diskSizeGb) {
+    const diskRes = validateDiskSize(disk, host)
+    errors.push(...diskRes.errors)
+    warnings.push(...diskRes.warnings)
+  }
   return { errors, warnings }
 }

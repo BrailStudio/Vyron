@@ -11,6 +11,8 @@ const FEATURES: { label: string; value: 'yes' | 'no' | 'partial'; note: string }
   { label: 'Edit CPU, memory, disk, network', value: 'yes', note: 'Only while the VM is powered off. Virtual disks can be expanded, not shrunk.' },
   { label: 'Checkpoints', value: 'yes', note: 'Not a backup. Checkpoints share the virtual disk with the VM.' },
   { label: 'Clone', value: 'yes', note: 'Full copy with a new identity. The source VM must be powered off.' },
+  { label: 'Use an existing virtual disk', value: 'yes', note: 'Attaches an existing .vhdx or .vhd in place when you create a VM.' },
+  { label: 'Export and import VM packages', value: 'yes', note: 'Export-VM and Import-VM. Export needs a powered-off VM. Import copies or registers in place.' },
   { label: 'VM console', value: 'partial', note: 'Uses vmconnect.exe from Hyper-V Management Tools. Windowed and full-screen follow VM Connect.' },
   { label: 'Shared folders', value: 'no', note: 'The Hyper-V backend does not provide this. Controls stay disabled.' },
   { label: 'Clipboard sharing', value: 'no', note: 'The Hyper-V backend does not provide this through VYRON.' },

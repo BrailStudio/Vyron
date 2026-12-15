@@ -34,7 +34,9 @@ const api: VyronApi = {
     deleteCheckpoint: (id, checkpointId) => ipcRenderer.invoke('vms:checkpoint:delete', id, checkpointId),
     setBaseline: (id) => ipcRenderer.invoke('vms:baseline', id),
     resetSandbox: (id) => ipcRenderer.invoke('vms:sandbox:reset', id),
-    clone: (id, name) => ipcRenderer.invoke('vms:clone', id, name)
+    clone: (id, name) => ipcRenderer.invoke('vms:clone', id, name),
+    exportVm: (id, folder) => ipcRenderer.invoke('vms:export', id, folder),
+    importVm: (request) => ipcRenderer.invoke('vms:import', request)
   },
   activity: {
     list: () => ipcRenderer.invoke('activity:list'),
@@ -53,6 +55,7 @@ const api: VyronApi = {
   },
   dialog: {
     pickIso: () => ipcRenderer.invoke('dialog:iso'),
+    pickDisk: () => ipcRenderer.invoke('dialog:disk'),
     pickFolder: (defaultPath) => ipcRenderer.invoke('dialog:folder', defaultPath)
   },
   window: {

@@ -1314,6 +1314,33 @@ select.input {
   background: var(--hover);
   border-color: var(--border);
 }
+.recent-item-row {
+  cursor: default;
+  gap: 8px;
+}
+.recent-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+}
+.pin-active .icon-btn,
+.pin-active.icon-btn {
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.14);
+}
+.vm-card-head-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
 .recent-icon {
   width: 32px;
   height: 32px;

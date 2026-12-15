@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { NetworkMode, VmConfigUpdate, VirtualMachine } from '@shared/types'
 import { NETWORK_MODE_INFO } from '@shared/defaults'
 import { validateConfigUpdate } from '@shared/validate'
-import { Badge, Button, ConfirmDialog, ErrorBanner, Field, Modal, Notice, StatusPill, Tabs } from './ui'
+import { Badge, Button, ConfirmDialog, CopyButton, ErrorBanner, Field, IconButton, Modal, Notice, StatusPill, Tabs } from './ui'
 import { Icon } from './Icon'
 import { CheckpointPanel } from './CheckpointPanel'
 import { useApp } from '../state/AppState'
@@ -21,7 +21,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }): J
 }
 
 export function VmDetail({ vmId }: { vmId: string }): JSX.Element {
-  const { vms, openVm, readiness, notify, refreshVms } = useApp()
+  const { vms, openVm, readiness, notify, refreshVms, prefs, updatePrefs } = useApp()
   const vm = vms.find((v) => v.id === vmId) ?? null
   const actions = useVmAction()
   const [tab, setTab] = useState<TabId>('overview')
@@ -75,6 +75,17 @@ export function VmDetail({ vmId }: { vmId: string }): JSX.Element {
               {t}
             </Badge>
           ))}
+          <span className={prefs.pinnedVmIds.includes(vm.id) ? 'pin-active' : ''}>
+            <IconButton
+              icon="pin"
+              label={prefs.pinnedVmIds.includes(vm.id) ? `Unpin ${vm.name} from Home` : `Pin ${vm.name} to Home`}
+              variant="secondary"
+              onClick={() => {
+                const pinned = prefs.pinnedVmIds.includes(vm.id)
+                updatePrefs({ pinnedVmIds: pinned ? prefs.pinnedVmIds.filter((x) => x !== vm.id) : [...prefs.pinnedVmIds, vm.id] })
+              }}
+            />
+          </span>
         </div>
         <div className="detail-actions">
           {isStopped || state === 'saved' ? (
@@ -413,6 +424,8 @@ function ManagePanel({ vm, onChanged }: { vm: VirtualMachine; onChanged: () => v
   const [confirmUnregister, setConfirmUnregister] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportPath, setExportPath] = useState<string | null>(null)
   const off = vm.lastKnownState === 'stopped' || vm.lastKnownState === 'unknown'
 
   const clone = async (): Promise<void> => {
@@ -427,6 +440,23 @@ function ManagePanel({ vm, onChanged }: { vm: VirtualMachine; onChanged: () => v
       setError(errorText(err))
     } finally {
       setCloning(false)
+    }
+  }
+
+  const exportVm = async (): Promise<void> => {
+    const folder = await api.dialog.pickFolder()
+    if (!folder) return
+    setExporting(true)
+    setError(null)
+    setExportPath(null)
+    try {
+      const res = await api.vms.exportVm(vm.id, folder)
+      setExportPath(res.path)
+      notify('success', 'VM exported', `Package saved to ${res.path}`)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -472,6 +502,35 @@ function ManagePanel({ vm, onChanged }: { vm: VirtualMachine; onChanged: () => v
           </Field>
           <Button variant="primary" icon="clone" onClick={() => void clone()} busy={cloning} disabled={!off || !cloneName.trim() || !caps?.ready}>
             Clone VM
+          </Button>
+        </div>
+      </section>
+
+      <section className="sub-card">
+        <h3 className="sub-title">
+          <Icon name="export" size={17} /> Export VM package
+        </h3>
+        <p className="sub-text">
+          Exports the VM configuration and its virtual disks to a folder, so you can import the VM later or on another Windows PC with
+          Hyper-V. The VM must be powered off. This is a full export, not a backup of the guest data inside the disks.
+        </p>
+        {!off ? (
+          <Notice tone="warn" icon="power">
+            Power off "{vm.name}" before you export it.
+          </Notice>
+        ) : null}
+        {caps && !caps.features.exportImport ? <Notice tone="warn">This backend does not support VM export.</Notice> : null}
+        {exportPath ? (
+          <Notice tone="ok">
+            <div>
+              Exported to <code className="code-inline">{exportPath}</code>
+            </div>
+            <CopyButton text={exportPath} label="Copy path" />
+          </Notice>
+        ) : null}
+        <div className="form-actions">
+          <Button icon="export" onClick={() => void exportVm()} busy={exporting} disabled={!off || !caps?.ready}>
+            Export to folder…
           </Button>
         </div>
       </section>
