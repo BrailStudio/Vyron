@@ -16,6 +16,7 @@ win:
       arch:
         - x64
   artifactName: VYRON-Setup-${version}-${arch}.${ext}
+  icon: build/icon.png
   publisherName: Brail Studio
   # The app runs least-privilege. Individual Hyper-V operations ask Windows for elevation.
   requestedExecutionLevel: asInvoker
