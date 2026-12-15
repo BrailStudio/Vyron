@@ -56,7 +56,7 @@ export interface VyronApi {
     deleteCheckpoint(id: string, checkpointId: string): Promise<CheckpointInfo[]>
     setBaseline(id: string): Promise<CheckpointInfo[]>
     resetSandbox(id: string): Promise<VirtualMachine>
-    clone(id: string, name: string, options: { linkDisk: boolean }): Promise<VirtualMachine>
+    clone(id: string, name: string): Promise<VirtualMachine>
     exportVm(id: string, folder: string): Promise<{ path: string }>
     importVm(request: ImportVmRequest): Promise<VirtualMachine>
   }
