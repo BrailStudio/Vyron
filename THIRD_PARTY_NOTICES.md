@@ -9,7 +9,7 @@ the application package.
 | --- | --- | --- |
 | Electron | MIT | Desktop runtime |
 | React, React DOM | MIT | User interface |
-| Vite, @vitejs/plugin-react | MIT | Renderer build tooling |
+| Vite, @vitejs/plugin-react-swc, @swc/core | MIT / Apache-2.0 | Renderer build tooling |
 | electron-vite | MIT | Electron build integration |
 | electron-builder | MIT | Installer packaging |
 | TypeScript | Apache-2.0 | Type checking |
