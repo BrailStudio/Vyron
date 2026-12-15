@@ -1,0 +1,41 @@
+appId: studio.brail.vyron
+productName: VYRON
+copyright: Copyright © 2026 Brail Studio. All rights reserved.
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+extraMetadata:
+  main: ./out/main/index.js
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: VYRON-Setup-${version}-${arch}.${ext}
+  publisherName: Brail Studio
+  # The app runs least-privilege. Individual Hyper-V operations ask Windows for elevation.
+  requestedExecutionLevel: asInvoker
+  # Code signing for public releases:
+  #   1. Get a code-signing certificate from a trusted certificate authority.
+  #   2. Set CSC_LINK (path or base64 of the .pfx) and CSC_KEY_PASSWORD.
+  #   3. Run: npm run dist
+  # electron-builder signs the app, the installer, and the uninstaller when these are set.
+  # Never publish an unsigned installer.
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: VYRON
+  uninstallDisplayName: VYRON ${version}
+  # Default: keep VM data, VM disks, and user settings when the app is removed.
+  deleteAppDataOnUninstall: false
+  license: LICENSE
+  include: build/installer.nsh
+  artifactName: VYRON-Setup-${version}.${ext}

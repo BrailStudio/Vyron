@@ -1,0 +1,40 @@
+VYRON License
+
+Copyright (c) 2026 Brail Studio. All rights reserved.
+
+Product: VYRON — Virtualization. Without limits.
+Author: Brail Studio
+Founder: Amin
+
+1. Grant
+   Brail Studio grants the user a personal, non-exclusive, non-transferable
+   license to install and use VYRON on Windows PCs that the user owns or
+   controls, for personal or internal business use.
+
+2. Restrictions
+   The user may not sell, sublicense, rent, or redistribute VYRON or modified
+   copies of it without written permission from Brail Studio. The user may not
+   remove or change copyright, license, or brand notices.
+
+3. Virtual machines and guest operating systems
+   VYRON is a management layer for Microsoft Hyper-V. VYRON does not include
+   Windows, Hyper-V, or any guest operating system, and it does not grant any
+   license to them. The user is responsible for all licenses and installation
+   media for guest operating systems and for the Windows features used.
+
+4. Third-party components
+   VYRON uses third-party components under their own licenses. See
+   THIRD_PARTY_NOTICES.md. Those components remain under their own licenses.
+
+5. Data
+   VYRON stores data locally on the user's PC. The user is responsible for
+   backups. Checkpoints are not a substitute for backups.
+
+6. No warranty
+   VYRON is provided "AS IS", without warranty of any kind. To the maximum
+   extent permitted by law, Brail Studio is not liable for any loss of data,
+   loss of profit, or other damages that result from the use of VYRON.
+
+7. Termination
+   This license ends if the user breaks these terms. On termination, the user
+   must stop using VYRON and remove the application files.
