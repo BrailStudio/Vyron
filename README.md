@@ -128,10 +128,11 @@ The in-app logo is the neon V image supplied by Brail Studio, stored at
 `src/renderer/src/assets/logo.webp` and imported by `src/renderer/src/brand.ts`.
 Vite bundles it into the renderer output, so it is included in the packaged app.
 
-To show the same logo as the Windows `.exe` and installer icon, convert the image
-to `build/icon.ico` (256, 128, 64, 48, 32, 16 px) before you run `npm run dist`.
-electron-builder uses `build/icon.ico` automatically when it exists. This
-repository does not contain a generated `.ico`.
+To show the same logo as the Windows `.exe` and installer icon, `npm run icon`
+resizes the image to a 512×512 `build/icon.png` with `scripts/make-icon.mjs`.
+electron-builder converts it to an `.ico` with all needed sizes. The `dist`
+scripts and both GitHub workflows run `npm run icon` before the build, so the
+generated file is not committed.
 
 The installer and uninstaller pages come from electron-builder NSIS with
 `build/installer.nsh`:
@@ -155,18 +156,94 @@ is in the app: **Settings > About > Uninstall VYRON**.
   and publishes a GitHub Release with the installer and checksum as assets.
 - The tag must match the version in `package.json`. To release v1.0.0:
   `git tag v1.0.0 && git push origin v1.0.0`.
-- Add repository secrets `CSC_LINK` and `CSC_KEY_PASSWORD` to sign the installer
-  in CI. Without them the release build is unsigned.
+- The release workflow reads the repository secrets `CSC_LINK` and
+  `CSC_KEY_PASSWORD` and passes them to electron-builder. Without them the
+  release build is unsigned. See [Code signing](#code-signing).
 
-## Packaging and signing
+## Code signing
+
+An unsigned installer shows a Windows SmartScreen warning. Sign the installer
+with a code-signing certificate before you publish it.
+
+### 1. Get a code-signing certificate
+
+Buy a Windows code-signing certificate (Authenticode) from a trusted certificate
+authority, for example DigiCert, Sectigo, GlobalSign, or SSL.com. The authority
+checks your identity, then gives you the certificate.
+
+- For GitHub Actions you need an exportable `.pfx` (PKCS#12) file and its
+  password. Export the certificate and its private key as `.pfx` from the
+  Windows certificate store (`certmgr.msc` > Personal > Certificates > All
+  Tasks > Export) or from the provider's portal.
+- Many authorities now send the key on a hardware token, so you cannot export a
+  `.pfx`. In that case, ask the authority for a cloud signing or key storage
+  option, or sign the installer on a Windows PC that has the token.
+- An OV certificate works for a self-signed release. An EV certificate builds
+  SmartScreen trust faster, but it usually needs hardware.
+
+Keep the `.pfx` file and its password private. Never commit them to the
+repository.
+
+### 2. Make the `CSC_LINK` value
+
+In GitHub Actions, `CSC_LINK` must be the base64 text of the `.pfx` file on one
+line. In PowerShell:
+
+```powershell
+$base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\path\to\vyron-codesign.pfx'))
+$base64 | Set-Content -NoNewline -Encoding ascii .\csc-link.txt
+```
+
+Or with Git Bash:
+
+```bash
+base64 -w 0 vyron-codesign.pfx > csc-link.txt
+```
+
+### 3. Add the repository secrets
+
+1. Open the repository on GitHub: **Settings > Secrets and variables > Actions**.
+2. Select **New repository secret**.
+3. Name it `CSC_LINK` and paste the full base64 text from `csc-link.txt`.
+4. Add a second secret named `CSC_KEY_PASSWORD` with the `.pfx` password.
+
+Do not add quotes or line breaks to the values.
+
+### 4. Build and check a signed installer
+
+Push a tag that matches `package.json` (for example `v1.0.2`). The release
+workflow gives both secrets to electron-builder, which signs the app `.exe`,
+the installer, and the uninstaller, and adds a timestamp. Open the release
+assets and check the signature before you share the installer. In PowerShell:
+
+```powershell
+Get-AuthenticodeSignature .\VYRON-Setup-1.0.2.exe | Format-List Status, SignerCertificate
+```
+
+`Status` must be `Valid`. Without the secrets, electron-builder still builds the
+installer, but it stays unsigned.
+
+### Sign a local build
+
+Set the two environment variables in the same terminal, then run `npm run dist`:
+
+```powershell
+$env:CSC_LINK = 'C:\path\to\vyron-codesign.pfx'
+$env:CSC_KEY_PASSWORD = 'your-pfx-password'
+npm run dist
+```
+
+For a local build, `CSC_LINK` can be the file path instead of base64. If the
+`.pfx` file has no password, leave `CSC_KEY_PASSWORD` empty.
+
+## Packaging
 
 1. Run `npm install`.
-2. Optional: add `build/icon.ico`.
-3. Set code-signing environment variables: `CSC_LINK` and `CSC_KEY_PASSWORD`.
+2. Optional: run `npm run icon` to make `build/icon.png` (the `dist` scripts do
+   this for you).
+3. Set code-signing environment variables: `CSC_LINK` and `CSC_KEY_PASSWORD`
+   (see [Code signing](#code-signing)).
 4. Run `npm run dist`.
-5. Sign the installer and uninstaller with a trusted certificate. Never publish
-   unsigned installers. VYRON's update check refuses unsigned or unverified
-   packages by design, and this build does not ship an update server.
 
 ## Updates
 

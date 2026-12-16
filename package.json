@@ -1,7 +1,7 @@
 {
   "name": "vyron",
   "productName": "VYRON",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "VYRON — Virtualization. Without limits. A customizable desktop manager for virtual machines on Windows.",
   "main": "./out/main/index.js",
   "author": "Brail Studio",

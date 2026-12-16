@@ -1,4 +1,4 @@
-# VYRON v1.0.1
+# VYRON v1.0.2
 
 **Virtualization. Without limits.**
 
@@ -16,6 +16,8 @@ VYRON is a Windows desktop manager for virtual machines that uses Microsoft Hype
 - Full customization: dark, light, and OLED themes, accent colors, density, motion, fonts, layout, profiles, and shortcuts.
 - In-app uninstall wizard that keeps VM data by default.
 - The VYRON logo is the app, taskbar, installer, and uninstaller icon.
+- Refreshed interface: accent page headers, clearer sidebar and active item, nicer cards, buttons, toolbars, and dialogs.
+- README guide for code-signing certificates and the `CSC_LINK` and `CSC_KEY_PASSWORD` secrets.
 
 ## Requirements
 
