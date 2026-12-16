@@ -3,14 +3,15 @@
 **Virtualization. Without limits.**
 
 VYRON is a Windows desktop app for creating, running, and managing virtual
-machines through Microsoft Hyper-V. It is a management layer on top of
-Hyper-V, not a new hypervisor. Author: Brail Studio. Founder: Amin.
+machines with Microsoft Hyper-V on Windows Pro, Enterprise, and Education, and
+with QEMU + WHPX on Windows 11 Home. It is a management layer on top of these
+backends, not a new hypervisor. Author: Brail Studio. Founder: Amin.
 
 ## What VYRON does
 
 - Checks real system readiness: Windows version, edition, CPU virtualization,
-  RAM, free disk, Hyper-V feature state, hypervisor state, and administrator
-  permission.
+  RAM, free disk, backend feature state (Hyper-V or Windows Hypervisor
+  Platform), hypervisor state, QEMU files, and administrator permission.
 - Shows the VM library with search, status filter, sort, card view, and list view.
 - Creates VMs with a guided wizard: name and location, ISO, guest OS label,
   backend, CPU and memory, virtual disk, network, and review, with validation,
@@ -41,24 +42,49 @@ Hyper-V, not a new hypervisor. Author: Brail Studio. Founder: Amin.
 - Includes an in-app uninstall wizard that separates application removal from VM
   deletion. The NSIS uninstaller keeps VM data and settings by default.
 
-## Backend and honest limits
+## Backends and honest limits
 
-The only backend in v1.0 is **Hyper-V**. A capability registry marks what the
-backend supports, and the interface disables or explains the rest.
+VYRON has two backends and picks the one that is ready on this PC:
 
-| Feature | Hyper-V in VYRON |
-| --- | --- |
-| Create from ISO, lifecycle, pause and resume | Yes |
-| Checkpoints, clone, hardware edit while off | Yes |
-| Console | Yes, through VM Connect (needs Hyper-V Management Tools) |
-| Shared folders, clipboard sharing, drag and drop, seamless mode | No, shown as unavailable |
+1. **Hyper-V** when the Hyper-V role is enabled (Windows Pro, Enterprise,
+   Education).
+2. **QEMU with WHPX** (Windows Hypervisor Platform) when Hyper-V is not
+   available, for example on **Windows 11 Home**.
 
-VYRON never simulates a VM or a guest OS. If Hyper-V is not ready, the app runs
+A capability registry marks what the selected backend supports, and the interface
+disables or explains the rest.
+
+| Feature | Hyper-V in VYRON | QEMU in VYRON |
+| --- | --- | --- |
+| Create from ISO, lifecycle, pause and resume | Yes | Yes |
+| Checkpoints, clone, hardware edit while off | Yes | Yes (checkpoints need a qcow2 disk) |
+| Network modes | Default Switch, External, Internal, none | Default Switch (NAT), none |
+| Console | Yes, through VM Connect (needs Hyper-V Management Tools) | QEMU opens its own window when the VM starts |
+| Existing disks | .vhdx, .vhd | .vhdx, .vhd, .qcow2, .qcow, .img, .raw |
+| Shared folders, clipboard sharing, drag and drop, seamless mode | No, shown as unavailable | No, shown as unavailable |
+
+VYRON never simulates a VM or a guest OS. If no backend is ready, the app runs
 in limited mode: it shows readiness details and saved metadata, and it disables
 operations that need the backend.
 
-Windows Home does not include Hyper-V. Use Windows 11 Pro, Enterprise, or
-Education (or Windows 10 Pro and above, subject to the Hyper-V support matrix).
+### Using VYRON on Windows 11 Home
+
+Windows 11 Home does not include Hyper-V, but it includes the **Windows
+Hypervisor Platform** feature. VYRON uses it through QEMU:
+
+1. Open **Turn Windows features on or off**, tick **Windows Hypervisor
+   Platform**, select OK, and restart Windows.
+2. Install QEMU for Windows from <https://www.qemu.org/download/#windows> so that
+   `qemu-system-x86_64.exe` is in `C:\Program Files\qemu` or on your PATH. If it
+   is in another folder, set the `VYRON_QEMU_PATH` environment variable to the
+   full path of `qemu-system-x86_64.exe`.
+3. Open VYRON and select **Check again**. The sidebar shows **QEMU ready**.
+
+QEMU does not need administrator permission for VMs with user-mode networking.
+Each QEMU VM keeps `vyron-qemu.json` (process id and local control port),
+`qemu.log`, and `checkpoints.json` in its VM folder. The virtual disk is qcow2 by
+default. VYRON controls the running VM through QEMU's local QMP channel
+(`127.0.0.1`, random port).
 
 ## Requirements (development)
 
@@ -77,7 +103,7 @@ npm run dist         # build a branded NSIS installer into release/
 npm run dist:dir     # build an unpacked app into release/win-unpacked
 ```
 
-All commands run on Windows because the backend uses Hyper-V.
+All commands run on Windows because the backends are Windows only.
 
 ## Project structure
 
@@ -86,6 +112,9 @@ src/
   shared/            Types, defaults, validation, IPC API contract
   main/              Electron main process
     backend/hyperv.ts  Hyper-V backend through PowerShell with JSON files
+    backend/qemu.ts    QEMU + WHPX backend with qemu-img and a local QMP channel
+    backend/index.ts   Backend router: picks Hyper-V or QEMU and sends each VM
+                       operation to the backend that owns the VM
     diagnostics.ts     System readiness checks
     store.ts           Atomic JSON metadata store
     logger.ts          Local log with redaction
@@ -114,13 +143,18 @@ damaged, VYRON keeps a copy as `store.json.corrupt-<time>` and starts clean.
 
 VYRON runs as a standard user. Each VM operation that needs Hyper-V elevation
 shows a Windows UAC prompt. If you cancel the prompt, the operation stops and
-VYRON reports it. VYRON never changes Windows features or firmware settings.
+VYRON reports it. QEMU operations do not need elevation. VYRON never changes
+Windows features or firmware settings.
 
 ## VM console
 
-The console button opens `vmconnect.exe localhost "<VM name>"` in its own
-window. Click inside the console to send input to the guest. Press
+On Hyper-V, the console button opens `vmconnect.exe localhost "<VM name>"` in
+its own window. Click inside the console to send input to the guest. Press
 `Ctrl+Alt+End` or use the VM Connect toolbar to release keyboard and mouse.
+
+On QEMU, the VM window opens when the VM starts. VYRON does not attach a second
+console. Use Power off in VYRON to stop the VM, or shut down from inside the
+guest.
 
 ## Branding and the exe icon
 
@@ -211,13 +245,13 @@ Do not add quotes or line breaks to the values.
 
 ### 4. Build and check a signed installer
 
-Push a tag that matches `package.json` (for example `v1.0.2`). The release
+Push a tag that matches `package.json` (for example `v1.1.0`). The release
 workflow gives both secrets to electron-builder, which signs the app `.exe`,
 the installer, and the uninstaller, and adds a timestamp. Open the release
 assets and check the signature before you share the installer. In PowerShell:
 
 ```powershell
-Get-AuthenticodeSignature .\VYRON-Setup-1.0.2.exe | Format-List Status, SignerCertificate
+Get-AuthenticodeSignature .\VYRON-Setup-1.1.0.exe | Format-List Status, SignerCertificate
 ```
 
 `Status` must be `Valid`. Without the secrets, electron-builder still builds the
@@ -252,10 +286,12 @@ Settings > Privacy & Updates shows the installed version and changelog and has a
 check reports that clearly. VYRON does not install unsigned packages and does
 not download updates silently.
 
-## Known limits in v1.0
+## Known limits in v1.1
 
-- Hyper-V only. No QEMU backend yet.
-- No shared folders, clipboard sync, drag and drop, or seamless mode.
-- No moving of existing VM folders from inside VYRON (Hyper-V Manager can do it).
+- No shared folders, clipboard sync, drag and drop, or seamless mode on either backend.
+- QEMU supports only Default Switch (NAT) and Not connected network modes. External and Internal switches need Hyper-V.
+- QEMU saves checkpoints inside the qcow2 disk. Restore and delete need the VM powered off, and existing non-qcow2 disks have no checkpoints.
+- QEMU checkpoints cannot be restored on disks that use an existing .vhdx, .vhd, .img, or .raw file.
+- No moving of existing VM folders from inside VYRON.
 - The update check reads the public GitHub release feed. VYRON does not download or install updates itself, and it has no automatic rollback.
-- The VM console look and full-screen behavior belong to Windows VM Connect.
+- The Hyper-V VM console look and full-screen behavior belong to Windows VM Connect.

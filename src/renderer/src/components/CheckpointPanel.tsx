@@ -85,7 +85,7 @@ export function CheckpointPanel({ vm }: { vm: VirtualMachine }): JSX.Element {
   }
 
   if (!ready) {
-    return <Notice tone="warn">Checkpoints are available when the Hyper-V backend is ready. Open Help &amp; Diagnostics for the requirements.</Notice>
+    return <Notice tone="warn">Checkpoints are available when the virtualization backend is ready. Open Help &amp; Diagnostics for the requirements.</Notice>
   }
   if (!snapshotsSupported) {
     return <Notice tone="warn">The selected backend does not support checkpoints for this VM.</Notice>
@@ -121,7 +121,7 @@ export function CheckpointPanel({ vm }: { vm: VirtualMachine }): JSX.Element {
       {loading ? (
         <div className="mini-empty">
           <Icon name="refresh" size={20} />
-          <p>Reading checkpoints from Hyper-V…</p>
+          <p>Reading checkpoints from the backend…</p>
         </div>
       ) : list.length === 0 ? (
         <div className="mini-empty">
@@ -163,7 +163,7 @@ export function CheckpointPanel({ vm }: { vm: VirtualMachine }): JSX.Element {
           onConfirm={() => void restore()}
         >
           <p>The current state of the virtual machine is discarded and replaced by this checkpoint.</p>
-          <p>If the VM is running, VYRON powers it off first. Anything saved in the guest after this checkpoint is lost.</p>
+          <p>If the VM is running, VYRON powers it off first. Anything saved in the guest after this checkpoint is lost. QEMU checkpoints need a qcow2 disk.</p>
         </ConfirmDialog>
       ) : null}
 
@@ -175,7 +175,7 @@ export function CheckpointPanel({ vm }: { vm: VirtualMachine }): JSX.Element {
           onCancel={() => setToDelete(null)}
           onConfirm={() => void remove()}
         >
-          <p>The checkpoint is removed and its saved state is merged or discarded by Hyper-V. This cannot be undone.</p>
+          <p>The checkpoint is removed and its saved state is discarded by the backend. This cannot be undone. Power off the VM first when you use QEMU.</p>
         </ConfirmDialog>
       ) : null}
     </div>

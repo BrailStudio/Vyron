@@ -103,7 +103,7 @@ export function HomePage(): JSX.Element {
         </Notice>
       ) : backend && !backend.ready ? (
         <Notice tone="warn">
-          <strong>Limited mode.</strong> Real virtual machines need the Hyper-V backend. {backend.reasons[0] ?? 'The backend is not ready.'}{' '}
+          <strong>Limited mode.</strong> Real virtual machines need a ready backend. {backend.reasons[0] ?? 'The backend is not ready.'}{' '}
           <button type="button" className="link-btn" onClick={() => navigate('help')}>
             Open Help &amp; Diagnostics
           </button>
@@ -120,7 +120,7 @@ export function HomePage(): JSX.Element {
                 </div>
                 <div className="stat-label">Readiness</div>
                 <div className="stat-value">{backend ? (backend.ready ? 'Ready' : 'Limited mode') : '—'}</div>
-                <div className="stat-sub">{backend ? (backend.ready ? 'Hyper-V can run VMs' : 'Hyper-V is not ready') : 'Checking…'}</div>
+                <div className="stat-sub">{backend ? (backend.ready ? `${backend.name} can run VMs` : `${backend.name} is not ready`) : 'Checking…'}</div>
               </div>
               <div className="stat-card">
                 <div className="stat-icon">

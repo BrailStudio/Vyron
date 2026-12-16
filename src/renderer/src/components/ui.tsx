@@ -71,7 +71,7 @@ export function StatusPill({ state }: { state: VMState }): JSX.Element {
     stopping: { label: 'Stopping…', tone: 'accent', spin: true },
     creating: { label: 'Creating…', tone: 'accent', spin: true },
     error: { label: 'Error', tone: 'err' },
-    unknown: { label: 'Not found in Hyper-V', tone: 'warn' }
+    unknown: { label: 'Not found in backend', tone: 'warn' }
   }
   const info = map[state] ?? map.unknown
   return (

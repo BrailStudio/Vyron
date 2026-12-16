@@ -475,20 +475,20 @@ function AppearanceTab(): JSX.Element {
 /* ---------------- Virtualization ---------------- */
 
 const FEATURE_ROWS: { key: keyof BackendCapabilities['features']; label: string; note: string }[] = [
-  { key: 'lifecycle', label: 'Start, shut down, power off, restart', note: 'Uses the Hyper-V VM lifecycle cmdlets.' },
-  { key: 'pauseResume', label: 'Pause and resume', note: 'Uses Suspend-VM and Resume-VM.' },
-  { key: 'snapshots', label: 'Checkpoints', note: 'Create, restore, and delete Hyper-V checkpoints.' },
-  { key: 'clone', label: 'Clone', note: 'Export and import with a new identity. The VM must be off.' },
+  { key: 'lifecycle', label: 'Start, shut down, power off, restart', note: 'Uses the real VM backend on this PC.' },
+  { key: 'pauseResume', label: 'Pause and resume', note: 'Supported for running VMs.' },
+  { key: 'snapshots', label: 'Checkpoints', note: 'Hyper-V checkpoints or QEMU qcow2 snapshots.' },
+  { key: 'clone', label: 'Clone', note: 'Full copy with a new identity. The VM must be off.' },
   { key: 'configEdit', label: 'Edit CPU, memory, disk, network', note: 'Only while the VM is powered off.' },
   { key: 'diskExpand', label: 'Expand virtual disk', note: 'Expand only. The guest filesystem must also support it.' },
   { key: 'startFromIso', label: 'Install from a user-provided ISO', note: 'Attached as a virtual DVD drive.' },
-  { key: 'existingDisk', label: 'Use an existing virtual disk', note: 'Attaches an existing .vhdx or .vhd in place.' },
-  { key: 'exportImport', label: 'Export and import VM packages', note: 'Uses Export-VM and Import-VM. Export needs a powered-off VM.' },
-  { key: 'console', label: 'VM console', note: 'Needs vmconnect.exe from Hyper-V Management Tools.' },
-  { key: 'sharedFolders', label: 'Shared folders', note: 'Not provided by the Hyper-V backend.' },
-  { key: 'clipboard', label: 'Clipboard sharing', note: 'Not provided by the Hyper-V backend.' },
-  { key: 'dragAndDrop', label: 'Drag and drop files', note: 'Not provided by the Hyper-V backend.' },
-  { key: 'seamlessMode', label: 'Seamless (coherence) mode', note: 'Not provided by the Hyper-V backend.' }
+  { key: 'existingDisk', label: 'Use an existing virtual disk', note: 'Attaches an existing virtual disk in place.' },
+  { key: 'exportImport', label: 'Export and import VM packages', note: 'Export needs a powered-off VM.' },
+  { key: 'console', label: 'Separate VM console window', note: 'Hyper-V uses vmconnect.exe. QEMU opens its own window when the VM starts.' },
+  { key: 'sharedFolders', label: 'Shared folders', note: 'Not provided by the selected backend.' },
+  { key: 'clipboard', label: 'Clipboard sharing', note: 'Not provided by the selected backend.' },
+  { key: 'dragAndDrop', label: 'Drag and drop files', note: 'Not provided by the selected backend.' },
+  { key: 'seamlessMode', label: 'Seamless (coherence) mode', note: 'Not provided by the selected backend.' }
 ]
 
 function VirtualizationTab(): JSX.Element {
@@ -513,9 +513,9 @@ function VirtualizationTab(): JSX.Element {
   }
 
   useEffect(() => {
-    if (caps?.detected) loadSwitches()
+    if (caps?.detected && caps.backend !== 'qemu') loadSwitches()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caps?.detected, caps?.ready])
+  }, [caps?.detected, caps?.ready, caps?.backend])
 
   return (
     <div className="settings-stack">
@@ -537,7 +537,7 @@ function VirtualizationTab(): JSX.Element {
         {!caps ? (
           <div className="mini-empty">
             <Icon name="refresh" size={20} />
-            <p>Checking the Hyper-V backend…</p>
+            <p>Checking the virtualization backend…</p>
           </div>
         ) : (
           <>
@@ -549,7 +549,11 @@ function VirtualizationTab(): JSX.Element {
                 <div className="backend-option-title">
                   {caps.name} — {caps.ready ? 'ready' : 'not ready'}
                 </div>
-                <div className="backend-option-sub">{caps.ready ? 'Hyper-V can create and run virtual machines on this PC.' : caps.reasons[0] ?? 'The backend is not ready.'}</div>
+                <div className="backend-option-sub">
+                  {caps.ready
+                    ? `${caps.name} can create and run virtual machines on this PC.${caps.backend === 'qemu' ? ' QEMU uses WHPX (Windows Hypervisor Platform).' : ''}`
+                    : caps.reasons[0] ?? 'The backend is not ready.'}
+                </div>
               </div>
             </div>
 
@@ -566,7 +570,7 @@ function VirtualizationTab(): JSX.Element {
 
             <div className="info-grid">
               <div>
-                <span className="detail-k">Windows feature state</span>
+                <span className="detail-k">{caps.backend === 'qemu' ? 'Windows Hypervisor Platform' : 'Hyper-V feature state'}</span>
                 <span className="info-strong">{caps.featureState}</span>
               </div>
               <div>
@@ -582,12 +586,14 @@ function VirtualizationTab(): JSX.Element {
                 <span className="info-strong">{caps.edition}</span>
               </div>
               <div>
-                <span className="detail-k">Edition supports Hyper-V</span>
+                <span className="detail-k">Edition supported</span>
                 <span className="info-strong">{caps.editionSupported ? 'Yes' : 'No'}</span>
               </div>
               <div>
                 <span className="detail-k">Running as administrator</span>
-                <span className="info-strong">{caps.admin ? 'Yes' : 'No — UAC prompt per operation'}</span>
+                <span className="info-strong">
+                  {caps.backend === 'qemu' ? 'Not needed for QEMU' : caps.admin ? 'Yes' : 'No — UAC prompt per operation'}
+                </span>
               </div>
             </div>
             {!caps.ready ? (
@@ -627,26 +633,36 @@ function VirtualizationTab(): JSX.Element {
         </table>
       </SectionCard>
 
-      <SectionCard title="Virtual switches" subtitle="Hyper-V network switches found on this PC. VYRON does not create or change switches.">
-        {!caps?.detected ? (
-          <Notice tone="info">Hyper-V tools are not available, so VYRON cannot list virtual switches.</Notice>
-        ) : switchError ? (
-          <ErrorBanner message={switchError} onRetry={loadSwitches} />
-        ) : switches.length === 0 ? (
-          <p className="muted">No virtual switches found. Create them in Hyper-V Manager, then check again.</p>
-        ) : (
-          <ul className="switch-list">
-            {switches.map((s) => (
-              <li key={s.name}>
-                <span className="switch-name">{s.name}</span>
-                <span className="badge badge-info">{s.type}</span>
-                {s.status ? <span className="muted">{s.status}</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        <Notice tone="info">Switches and advanced network settings are managed in Windows Hyper-V Manager. VYRON does not add port forwarding.</Notice>
-      </SectionCard>
+      {caps?.backend === 'qemu' ? (
+        <SectionCard title="Networking (QEMU)" subtitle="How QEMU connects virtual machines to networks.">
+          <p className="muted">
+            Default Switch (NAT) uses QEMU user-mode networking: the guest can reach the internet through this PC, and other devices
+            cannot reach the guest. Not connected removes the network adapter. External and Internal Hyper-V switches are not available on
+            the QEMU backend. VYRON does not add port forwarding.
+          </p>
+        </SectionCard>
+      ) : (
+        <SectionCard title="Virtual switches" subtitle="Hyper-V network switches found on this PC. VYRON does not create or change switches.">
+          {!caps?.detected ? (
+            <Notice tone="info">Hyper-V tools are not available, so VYRON cannot list virtual switches.</Notice>
+          ) : switchError ? (
+            <ErrorBanner message={switchError} onRetry={loadSwitches} />
+          ) : switches.length === 0 ? (
+            <p className="muted">No virtual switches found. Create them in Hyper-V Manager, then check again.</p>
+          ) : (
+            <ul className="switch-list">
+              {switches.map((s) => (
+                <li key={s.name}>
+                  <span className="switch-name">{s.name}</span>
+                  <span className="badge badge-info">{s.type}</span>
+                  {s.status ? <span className="muted">{s.status}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Notice tone="info">Switches and advanced network settings are managed in Windows Hyper-V Manager. VYRON does not add port forwarding.</Notice>
+        </SectionCard>
+      )}
     </div>
   )
 }

@@ -70,7 +70,7 @@ export interface RunPsOptions {
  */
 export async function runPowerShell<T = unknown>(body: string, args?: Record<string, unknown>, options: RunPsOptions = {}): Promise<PsResult<T>> {
   if (process.platform !== 'win32') {
-    return { ok: false, error: 'VYRON uses the Hyper-V backend, which is only available on Windows.' }
+    return { ok: false, error: 'VYRON backends are only available on Windows.' }
   }
   const tmpDir = path.join(os.tmpdir(), `vyron-ps-${randomBytes(6).toString('hex')}`)
   const scriptPath = path.join(tmpDir, 'script.ps1')

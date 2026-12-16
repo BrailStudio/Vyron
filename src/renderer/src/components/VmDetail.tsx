@@ -62,7 +62,7 @@ export function VmDetail({ vmId }: { vmId: string }): JSX.Element {
   return (
     <Modal
       title={vm.name}
-      subtitle={`${vm.guestOsLabel} ${vm.guestOsVersion} · Hyper-V · Updated ${timeAgo(vm.updatedAt)}`}
+      subtitle={`${vm.guestOsLabel} ${vm.guestOsVersion} · ${vm.backend === 'qemu' ? 'QEMU' : 'Hyper-V'} · Updated ${timeAgo(vm.updatedAt)}`}
       onClose={() => openVm(null)}
       size="lg"
     >
@@ -126,8 +126,8 @@ export function VmDetail({ vmId }: { vmId: string }): JSX.Element {
 
       {state === 'unknown' ? (
         <Notice tone="warn">
-          VYRON did not find a Hyper-V virtual machine with this name. It may have been removed in Hyper-V Manager. Refresh the library to
-          check the state again.
+          VYRON did not find this virtual machine in the backend. It may have been removed outside VYRON. Refresh the library to check the
+          state again.
         </Notice>
       ) : null}
 
@@ -146,11 +146,12 @@ export function VmDetail({ vmId }: { vmId: string }): JSX.Element {
         <div className="detail-grid">
           <div className="info-list">
             <InfoRow label="Guest OS">{vm.guestOsLabel} {vm.guestOsVersion}</InfoRow>
-            <InfoRow label="Backend">Hyper-V (capability-aware)</InfoRow>
+            <InfoRow label="Backend">{vm.backend === 'qemu' ? 'QEMU (WHPX)' : 'Hyper-V'} (capability-aware)</InfoRow>
             <InfoRow label="CPU">{vm.cpuCount} virtual processor{vm.cpuCount === 1 ? '' : 's'}</InfoRow>
             <InfoRow label="Memory">{vm.memoryMb} MB (static)</InfoRow>
             <InfoRow label="Virtual disk">
-              {vm.diskSizeGb} GB · {vm.diskFormat === 'dynamic' ? 'Dynamic' : 'Fixed'} · VHDX
+              {vm.diskSizeGb} GB · {vm.diskFormat === 'dynamic' ? 'Dynamic' : 'Fixed'} ·{' '}
+              {vm.backend === 'qemu' ? (vm.diskPath.split('.').pop() || 'qcow2').toUpperCase() : 'VHDX'}
             </InfoRow>
             <InfoRow label="Disk path">
               <code className="code-inline">{vm.diskPath}</code>
@@ -174,14 +175,21 @@ export function VmDetail({ vmId }: { vmId: string }): JSX.Element {
           </div>
           <div className="detail-side">
             <Notice tone="info" icon="info">
-              <strong>Integration features.</strong> The Hyper-V backend does not provide shared folders, clipboard sync, drag and drop,
-              or seamless mode. VYRON does not show these as available.
+              <strong>Integration features.</strong> The {vm.backend === 'qemu' ? 'QEMU' : 'Hyper-V'} backend does not provide shared
+              folders, clipboard sync, drag and drop, or seamless mode. VYRON does not show these as available.
             </Notice>
-            <Notice tone="info" icon="console">
-              <strong>Console.</strong> VYRON opens the Windows VM Connect tool. Click inside the console to send input to the guest.
-              Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>End</kbd> or move the pointer to the top of the window to release keyboard and
-              mouse capture.
-            </Notice>
+            {vm.backend === 'qemu' ? (
+              <Notice tone="info" icon="console">
+                <strong>Console.</strong> QEMU opens its own window when the virtual machine starts. Click inside that window to send input
+                to the guest. Close it with Power off in VYRON, or shut down from inside the guest.
+              </Notice>
+            ) : (
+              <Notice tone="info" icon="console">
+                <strong>Console.</strong> VYRON opens the Windows VM Connect tool. Click inside the console to send input to the guest.
+                Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>End</kbd> or move the pointer to the top of the window to release keyboard and
+                mouse capture.
+              </Notice>
+            )}
             {vm.lastKnownState === 'stopped' ? (
               <Notice tone="info" icon="power">
                 <strong>Graceful shut down.</strong> A guest OS needs integration services to shut down cleanly. If shut down fails, the
@@ -305,7 +313,7 @@ function ConfigForm({ vm }: { vm: VirtualMachine }): JSX.Element {
   return (
     <div className="config-form">
       {!caps?.ready ? (
-        <Notice tone="warn">Hardware settings can be changed when the Hyper-V backend is ready.</Notice>
+        <Notice tone="warn">Hardware settings can be changed when the {caps?.name ?? 'virtualization'} backend is ready.</Notice>
       ) : !off ? (
         <Notice tone="warn" icon="power">
           Power off the virtual machine before you change CPU, memory, disk, network, or ISO settings. Notes and tags can be saved at any
@@ -324,18 +332,20 @@ function ConfigForm({ vm }: { vm: VirtualMachine }): JSX.Element {
         </Field>
         <Field
           label="Virtual disk size (GB)"
-          hint={`Current size: ${vm.diskSizeGb} GB. Hyper-V can only expand a VHDX here. The guest filesystem must also support expansion.`}
+          hint={`Current size: ${vm.diskSizeGb} GB. VYRON can only expand a virtual disk here. The guest filesystem must also support expansion.`}
           error={Number.isFinite(diskNum) && diskNum < vm.diskSizeGb ? `Cannot be smaller than ${vm.diskSizeGb} GB.` : null}
         >
           <input className="input" type="number" min={vm.diskSizeGb} step={1} value={disk} onChange={(e) => setDisk(e.target.value)} disabled={!off} />
         </Field>
         <Field label="Network mode" hint={NETWORK_MODE_INFO[netMode].short}>
           <select className="input" value={netMode} onChange={(e) => setNetMode(e.target.value as NetworkMode)} disabled={!off}>
-            {(Object.keys(NETWORK_MODE_INFO) as NetworkMode[]).map((mode) => (
-              <option key={mode} value={mode}>
-                {NETWORK_MODE_INFO[mode].label}
-              </option>
-            ))}
+            {(Object.keys(NETWORK_MODE_INFO) as NetworkMode[])
+              .filter((mode) => caps?.backend !== 'qemu' || mode === 'default-switch' || mode === 'none')
+              .map((mode) => (
+                <option key={mode} value={mode}>
+                  {NETWORK_MODE_INFO[mode].label}
+                </option>
+              ))}
           </select>
         </Field>
         {netMode === 'external' || netMode === 'internal' ? (
@@ -512,7 +522,7 @@ function ManagePanel({ vm, onChanged }: { vm: VirtualMachine; onChanged: () => v
         </h3>
         <p className="sub-text">
           Exports the VM configuration and its virtual disks to a folder, so you can import the VM later or on another Windows PC with
-          Hyper-V. The VM must be powered off. This is a full export, not a backup of the guest data inside the disks.
+          VYRON. The VM must be powered off. This is a full export, not a backup of the guest data inside the disks.
         </p>
         {!off ? (
           <Notice tone="warn" icon="power">
@@ -547,7 +557,7 @@ function ManagePanel({ vm, onChanged }: { vm: VirtualMachine; onChanged: () => v
           <div className="danger-action">
             <div>
               <strong>Remove registration only</strong>
-              <p className="sub-text">Removes the VM from Hyper-V and from the library. The disk and configuration files stay on disk.</p>
+              <p className="sub-text">Removes the VM from VYRON and from the backend. The disk and configuration files stay on disk.</p>
               <code className="code-inline">{vm.vmPath}</code>
             </div>
             <Button icon="x" onClick={() => setConfirmUnregister(true)} busy={removing} disabled={!caps?.ready}>
@@ -569,17 +579,17 @@ function ManagePanel({ vm, onChanged }: { vm: VirtualMachine; onChanged: () => v
 
       {confirmUnregister ? (
         <ConfirmDialog
-          title={`Remove "${vm.name}" from Hyper-V?`}
+          title={`Remove "${vm.name}" from the backend?`}
           danger
           confirmLabel="Remove registration"
           onCancel={() => setConfirmUnregister(false)}
           onConfirm={() => void remove(false)}
         >
-          <p>The virtual machine is removed from Hyper-V and from the VYRON library. Its files stay in:</p>
+          <p>The virtual machine is removed from the backend and from the VYRON library. Its files stay in:</p>
           <p>
             <code className="code-inline">{vm.vmPath}</code>
           </p>
-          <p>Any checkpoints for this VM are deleted. To use the VM again, you must import it in Hyper-V Manager.</p>
+          <p>Any checkpoints for this VM are deleted. To use the VM again, you must import its folder or package later.</p>
         </ConfirmDialog>
       ) : null}
 

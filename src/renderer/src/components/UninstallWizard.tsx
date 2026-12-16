@@ -121,8 +121,8 @@ export function UninstallWizard({ onClose }: { onClose: () => void }): JSX.Eleme
             <label className="check-row-input">
               <input type="checkbox" checked={removeVmRegistrations} onChange={(e) => setRemoveVmRegistrations(e.target.checked)} />
               <span>
-                <strong>Remove VM registrations from Hyper-V</strong>
-                <small>Deletes the VM entries from Hyper-V and from the VYRON library. The VM files and disks stay on disk.</small>
+                <strong>Remove VM registrations</strong>
+                <small>Deletes the VM entries from the backend and from the VYRON library. The VM files and disks stay on disk.</small>
               </span>
             </label>
 
@@ -168,7 +168,7 @@ export function UninstallWizard({ onClose }: { onClose: () => void }): JSX.Eleme
               <span className="review-value">{removeSettings ? 'Removed' : 'Kept'}</span>
             </div>
             <div className="review-item">
-              <span className="review-label">VM registrations in Hyper-V</span>
+              <span className="review-label">VM registrations in the backend</span>
               <span className="review-value">{removeVmRegistrations ? 'Removed (files kept)' : 'Kept'}</span>
             </div>
             <div className="review-item">
@@ -210,7 +210,7 @@ export function UninstallWizard({ onClose }: { onClose: () => void }): JSX.Eleme
       {step === 'running' ? (
         <div className="progress-box" role="status" aria-live="polite">
           <ProgressBar percent={60} label="Uninstalling" />
-          <div className="progress-text">Applying your choices. Hyper-V operations may show a UAC prompt.</div>
+          <div className="progress-text">Applying your choices. VM operations may show a UAC prompt.</div>
           <div className="progress-hint">Do not close VYRON until the summary appears.</div>
         </div>
       ) : null}

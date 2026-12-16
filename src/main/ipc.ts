@@ -23,7 +23,7 @@ import type {
 import { validateConfigUpdate, validateCreateSpec, validateFolderPath, validateVmName, type HostLimits } from '@shared/validate'
 import { APP_AUTHOR, APP_FOUNDER, APP_NAME, APP_TAGLINE, APP_VERSION, CHANGELOG } from '@shared/defaults'
 import * as store from './store'
-import * as hyperv from './backend/hyperv'
+import * as hyperv from './backend'
 import { getReadiness } from './diagnostics'
 import { dataFolder, log, readLogTail, redact } from './logger'
 import type { CreateProgress } from '@shared/api'
@@ -165,7 +165,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('system:switches', async () => {
     const caps = (await getCaps()).capabilities
-    if (!caps.detected) return { ok: false, switches: [], error: 'Hyper-V tools are not available on this PC.' }
+    if (!caps.detected) return { ok: false, switches: [], error: `${caps.name} tools are not available on this PC.` }
     const res = await hyperv.listSwitches()
     if (!res.ok) return { ok: false, switches: [], error: res.error }
     return { ok: true, switches: res.data ?? [] }
@@ -213,7 +213,7 @@ export function registerIpc(): void {
     const res = await dialog.showOpenDialog(win, {
       title: 'Select an existing virtual disk',
       properties: ['openFile'],
-      filters: [{ name: 'Virtual disks', extensions: ['vhdx', 'vhd'] }]
+      filters: [{ name: 'Virtual disks', extensions: ['vhdx', 'vhd', 'qcow2', 'qcow', 'img', 'raw'] }]
     })
     if (res.canceled || !res.filePaths[0]) return null
     return res.filePaths[0]
@@ -237,7 +237,7 @@ export function registerIpc(): void {
   ipcMain.handle('vms:sync', async (): Promise<VirtualMachine[]> => {
     const caps = (await getCaps()).capabilities
     const snapshot = store.loadStore()
-    if (!caps.featureState || !caps.detected) return snapshot.vms
+    if (!caps.detected) return snapshot.vms
     const res = await hyperv.listBackendVms()
     if (!res.ok || !res.data) {
       log('WARN', 'VM state sync failed', res.error)
@@ -248,7 +248,8 @@ export function registerIpc(): void {
     let changed = false
     for (const vm of snapshot.vms) {
       const raw = byName.get(vm.name.toLowerCase())
-      const next = raw === undefined ? 'unknown' : hyperv.mapState(raw)
+      // A VM that is not known to the backend stays as saved only when the backend cannot be reached.
+      const next = raw === undefined ? (caps.ready ? 'unknown' : vm.lastKnownState) : hyperv.mapState(raw)
       if (vm.lastKnownState !== next) {
         vm.lastKnownState = next
         changed = true
@@ -264,7 +265,7 @@ export function registerIpc(): void {
   ipcMain.handle('vms:create', async (_e, rawSpec: CreateVmSpec): Promise<VirtualMachine> => {
     const caps = (await getCaps(true)).capabilities
     if (!caps.ready) {
-      throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready. Open Help & Diagnostics.')
+      throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready. Open Help & Diagnostics.`)
     }
     const spec: CreateVmSpec = {
       ...rawSpec,
@@ -275,6 +276,10 @@ export function registerIpc(): void {
       isoPath: rawSpec.isoPath ? rawSpec.isoPath.trim() : null,
       tags: (rawSpec.tags ?? []).map((t) => t.trim()).filter(Boolean)
     }
+    // QEMU uses qcow2 disks. Keep the name of the file but use the .qcow2 extension.
+    if (caps.backend === 'qemu' && !spec.useExistingDisk && !/\.(qcow2|qcow)$/i.test(spec.diskPath)) {
+      spec.diskPath = spec.diskPath.replace(/\.(vhdx|vhd)$/i, '') + '.qcow2'
+    }
     const host = await getHostLimits()
     const existing = store.loadStore().vms
     const check = validateCreateSpec(spec, existing, host)
@@ -284,28 +289,28 @@ export function registerIpc(): void {
     const created = await runOp(
       { vmId: id, vmName: spec.name, operationType: 'create', summary: `Create VM "${spec.name}"` },
       async () => {
-        emitProgress({ vmId: id, stage: 'validate', message: 'Checking the VM name with Hyper-V', percent: 10 })
+        emitProgress({ vmId: id, stage: 'validate', message: `Checking the VM name with ${caps.name}`, percent: 10 })
         const list = await hyperv.listBackendVms()
         if (list.ok && list.data?.some((v) => v.name.toLowerCase() === spec.name.toLowerCase())) {
-          throw new Error(`A Hyper-V virtual machine named "${spec.name}" already exists. Choose another name.`)
+          throw new Error(`A ${caps.name} virtual machine named "${spec.name}" already exists. Choose another name.`)
         }
         emitProgress({
           vmId: id,
           stage: 'create',
-          message: 'Creating the virtual machine. Approve the Windows permission prompt if it appears.',
+          message: `Creating the virtual machine with ${caps.name}. Approve the Windows permission prompt if it appears.`,
           percent: 30
         })
         const res = await hyperv.backendCreateVm(spec, caps)
         if (!res.ok || !res.data) {
-          log('ERROR', 'Hyper-V VM creation failed', `${res.error}\n${res.detail ?? ''}`)
-          throw new Error(res.error ?? 'Hyper-V could not create the virtual machine.')
+          log('ERROR', `${caps.name} VM creation failed`, `${res.error}\n${res.detail ?? ''}`)
+          throw new Error(res.error ?? `${caps.name} could not create the virtual machine.`)
         }
         emitProgress({ vmId: id, stage: 'save', message: 'Saving VM details to the body', percent: 85 })
         const timestamp = nowIso()
         const vm: VirtualMachine = {
           id,
           name: spec.name,
-          backend: 'hyperv',
+          backend: caps.backend,
           guestOsFamily: spec.guestOsFamily,
           guestOsLabel: spec.guestOsLabel,
           guestOsVersion: spec.guestOsVersion,
@@ -350,7 +355,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:update', async (_e, id: string, patch: VmConfigUpdate): Promise<VirtualMachine> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     const host = await getHostLimits()
     const check = validateConfigUpdate(vm, patch, host)
@@ -383,8 +388,8 @@ export function registerIpc(): void {
             capabilities: caps
           })
           if (!res.ok) {
-            log('ERROR', 'Hyper-V config update failed', `${res.error}\n${res.detail ?? ''}`)
-            throw new Error(res.error ?? 'Hyper-V could not apply the settings. The existing configuration was not changed.')
+            log('ERROR', `${caps.name} config update failed`, `${res.error}\n${res.detail ?? ''}`)
+            throw new Error(res.error ?? `${caps.name} could not apply the settings. The existing configuration was not changed.`)
           }
         }
         vm.cpuCount = nextCpu
@@ -413,12 +418,12 @@ export function registerIpc(): void {
       async () => {
         const removed: string[] = []
         if (unregister) {
-          if (!caps.featureState || (!caps.detected && !deleteFiles)) {
-            throw new Error('Hyper-V is not available on this PC, so VYRON cannot remove the VM registration.')
+          if (!caps.detected && !deleteFiles) {
+            throw new Error(`${caps.name} is not available on this PC, so VYRON cannot remove the VM registration.`)
           }
           const paths = deleteFiles ? Array.from(new Set([vm.diskPath, vm.vmPath])) : []
           const res = await hyperv.backendDeleteVm(vm.name, paths, deleteFiles, caps)
-          if (!res.ok) throw new Error(res.error ?? 'Hyper-V could not remove the virtual machine.')
+          if (!res.ok) throw new Error(res.error ?? `${caps.name} could not remove the virtual machine.`)
           if (deleteFiles) removed.push(...(res.data?.removed ?? []))
         }
         store.removeVmFromStore(id)
@@ -430,7 +435,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:action', async (_e, id: string, action: 'start' | 'shutdown' | 'turnOff' | 'restart' | 'pause' | 'resume'): Promise<VirtualMachine> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     const labels: Record<string, string> = {
       start: 'Start',
@@ -460,8 +465,8 @@ export function registerIpc(): void {
         try {
           const res = await hyperv.backendAction(vm.name, action, caps)
           if (!res.ok || !res.data) {
-            log('ERROR', `Hyper-V ${action} failed`, `${res.error}\n${res.detail ?? ''}`)
-            throw new Error(res.error ?? `Hyper-V could not ${labels[action]?.toLowerCase() ?? action} the virtual machine.`)
+            log('ERROR', `${caps.name} ${action} failed`, `${res.error}\n${res.detail ?? ''}`)
+            throw new Error(res.error ?? `${caps.name} could not ${labels[action]?.toLowerCase() ?? action} the virtual machine.`)
           }
           vm.lastKnownState = hyperv.mapState(res.data.state)
           vm.updatedAt = nowIso()
@@ -483,8 +488,14 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:console', async (_e, id: string): Promise<void> => {
     const caps = (await getCaps()).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
-    if (!caps.features.console) throw new Error('VM Connect is not installed. Add "Hyper-V Management Tools" in Windows features.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
+    if (!caps.features.console) {
+      throw new Error(
+        caps.backend === 'qemu'
+          ? 'The QEMU backend opens its own VM window when a VM starts. VYRON does not attach a separate console.'
+          : 'VM Connect is not installed. Add "Hyper-V Management Tools" in Windows features.'
+      )
+    }
     const vm = requireVm(id)
     const state = vm.lastKnownState
     if (state !== 'running' && state !== 'paused') {
@@ -511,7 +522,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:checkpoints', async (_e, id: string): Promise<CheckpointInfo[]> => {
     const caps = (await getCaps()).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     const res = await hyperv.backendListCheckpoints(vm.name)
     if (!res.ok) throw new Error(res.error ?? 'Could not read checkpoints.')
@@ -520,7 +531,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:checkpoint:create', async (_e, id: string, name: string): Promise<CheckpointInfo[]> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     if (!caps.features.snapshots) throw new Error('This backend does not support checkpoints.')
     const vm = requireVm(id)
     const clean = name.trim().replace(/[<>:"/\\|?*]/g, '').slice(0, 60)
@@ -538,7 +549,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:checkpoint:restore', async (_e, id: string, checkpointId: string): Promise<void> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     await runOp(
       { vmId: vm.id, vmName: vm.name, operationType: 'checkpoint-restore', summary: `Restore "${vm.name}" to checkpoint` },
@@ -555,7 +566,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:checkpoint:delete', async (_e, id: string, checkpointId: string): Promise<CheckpointInfo[]> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     return runOp(
       { vmId: vm.id, vmName: vm.name, operationType: 'checkpoint-delete', summary: `Delete a checkpoint of "${vm.name}"` },
@@ -570,7 +581,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:baseline', async (_e, id: string): Promise<CheckpointInfo[]> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     return runOp(
       { vmId: vm.id, vmName: vm.name, operationType: 'sandbox-baseline', summary: `Set baseline for sandbox "${vm.name}"` },
@@ -589,7 +600,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:sandbox:reset', async (_e, id: string): Promise<VirtualMachine> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     const vm = requireVm(id)
     if (!vm.isDisposable) throw new Error('Only developer sandbox virtual machines can be reset. Normal VMs are never reset automatically.')
     return runOp(
@@ -616,7 +627,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:clone', async (_e, id: string, newNameRaw: string): Promise<VirtualMachine> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     if (!caps.features.clone) throw new Error('This backend does not support cloning.')
     const source = requireVm(id)
     const newName = newNameRaw.trim()
@@ -635,8 +646,8 @@ export function registerIpc(): void {
       async () => {
         const res = await hyperv.backendCloneVm(source.name, newName, dest, caps)
         if (!res.ok || !res.data) {
-          log('ERROR', 'Hyper-V clone failed', `${res.error}\n${res.detail ?? ''}`)
-          throw new Error(res.error ?? 'Hyper-V could not clone the virtual machine.')
+          log('ERROR', `${caps.name} clone failed`, `${res.error}\n${res.detail ?? ''}`)
+          throw new Error(res.error ?? `${caps.name} could not clone the virtual machine.`)
         }
         const timestamp = nowIso()
         const vm: VirtualMachine = {
@@ -663,7 +674,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:export', async (_e, id: string, folder: string): Promise<{ path: string }> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     if (!caps.features.exportImport) throw new Error('This backend does not support VM export.')
     const vm = requireVm(id)
     const folderError = validateFolderPath(folder, 'Export folder')
@@ -676,8 +687,8 @@ export function registerIpc(): void {
       async () => {
         const res = await hyperv.backendExportVm(vm.name, folder, caps)
         if (!res.ok || !res.data) {
-          log('ERROR', 'Hyper-V export failed', `${res.error}\n${res.detail ?? ''}`)
-          throw new Error(res.error ?? 'Hyper-V could not export the virtual machine.')
+          log('ERROR', `${caps.name} export failed`, `${res.error}\n${res.detail ?? ''}`)
+          throw new Error(res.error ?? `${caps.name} could not export the virtual machine.`)
         }
         return { path: res.data.path || path.join(folder, vm.name) }
       }
@@ -686,7 +697,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('vms:import', async (_e, request: ImportVmRequest): Promise<VirtualMachine> => {
     const caps = (await getCaps(true)).capabilities
-    if (!caps.ready) throw new Error(caps.reasons[0] ?? 'The Hyper-V backend is not ready.')
+    if (!caps.ready) throw new Error(caps.reasons[0] ?? `${caps.name} backend is not ready.`)
     if (!caps.features.exportImport) throw new Error('This backend does not support VM import.')
     const folder = String(request?.folder ?? '').trim()
     const folderError = validateFolderPath(folder, 'Import folder')
@@ -705,12 +716,12 @@ export function registerIpc(): void {
       async () => {
         const list = await hyperv.listBackendVms()
         if (list.ok && list.data?.some((v) => v.name.toLowerCase() === newName.toLowerCase())) {
-          throw new Error(`A Hyper-V virtual machine named "${newName}" already exists. Choose another name.`)
+          throw new Error(`A ${caps.name} virtual machine named "${newName}" already exists. Choose another name.`)
         }
         const res = await hyperv.backendImportVm(folder, newName, mode, dest, caps)
         if (!res.ok || !res.data) {
-          log('ERROR', 'Hyper-V import failed', `${res.error}\n${res.detail ?? ''}`)
-          throw new Error(res.error ?? 'Hyper-V could not import the virtual machine.')
+          log('ERROR', `${caps.name} import failed`, `${res.error}\n${res.detail ?? ''}`)
+          throw new Error(res.error ?? `${caps.name} could not import the virtual machine.`)
         }
         const raw = res.data
         const netMode: VirtualMachine['network']['mode'] =
@@ -723,7 +734,7 @@ export function registerIpc(): void {
         const vm: VirtualMachine = {
           id,
           name: newName,
-          backend: 'hyperv',
+          backend: caps.backend,
           guestOsFamily: 'other',
           guestOsLabel: 'Imported VM',
           guestOsVersion: '',
@@ -938,7 +949,7 @@ export function registerIpc(): void {
       const wantsDelete = deleteIds.has(vm.id)
       if (wantsDelete) {
         if (!caps.detected && !caps.ready) {
-          retained.push(`VM files and registration for "${vm.name}" (Hyper-V is not available)`)
+          retained.push(`VM files and registration for "${vm.name}" (${caps.name} is not available)`)
           continue
         }
         const res = await hyperv.backendDeleteVm(vm.name, [vm.diskPath, vm.vmPath], true, caps)
@@ -950,7 +961,7 @@ export function registerIpc(): void {
         }
       } else if (scope.removeVmRegistrations) {
         if (!caps.detected && !caps.ready) {
-          retained.push(`VM registration for "${vm.name}" (Hyper-V is not available)`)
+          retained.push(`VM registration for "${vm.name}" (${caps.name} is not available)`)
           continue
         }
         const res = await hyperv.backendDeleteVm(vm.name, [], false, caps)

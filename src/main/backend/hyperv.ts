@@ -73,7 +73,16 @@ export async function detectRaw(): Promise<PsResult<DetectRaw>> {
 export function mapState(state: string | undefined): VMState {
   switch ((state ?? '').toLowerCase()) {
     case 'off':
+    case 'stopped':
       return 'stopped'
+    case 'starting':
+      return 'starting'
+    case 'stopping':
+      return 'stopping'
+    case 'creating':
+      return 'creating'
+    case 'error':
+      return 'error'
     case 'running':
       return 'running'
     case 'paused':

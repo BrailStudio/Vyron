@@ -23,6 +23,8 @@ export function SandboxPage(): JSX.Element {
   const { vms, prefs, readiness, notify, navigate, openVm, refreshVms } = useApp()
   const caps = readiness?.backend ?? null
   const ready = Boolean(caps?.ready)
+  const backendName = caps?.name ?? 'virtualization'
+  const isQemu = caps?.backend === 'qemu'
   const sandboxes = vms.filter((v) => v.isDisposable)
 
   const [name, setName] = useState('')
@@ -52,7 +54,7 @@ export function SandboxPage(): JSX.Element {
       const created = await api.vms.create({
         name: name.trim(),
         vmPath,
-        diskPath: joinWin(vmPath, `${stem}.vhdx`),
+        diskPath: joinWin(vmPath, `${stem}${isQemu ? '.qcow2' : '.vhdx'}`),
         useExistingDisk: false,
         diskSizeGb: prefs.vmDefaults.diskSizeGb,
         diskFormat: prefs.vmDefaults.diskFormat,
@@ -63,7 +65,7 @@ export function SandboxPage(): JSX.Element {
         cpuCount: prefs.vmDefaults.cpuCount,
         memoryMb: prefs.vmDefaults.memoryMb,
         network: {
-          mode: prefs.vmDefaults.networkMode,
+          mode: isQemu && prefs.vmDefaults.networkMode !== 'none' ? 'default-switch' : prefs.vmDefaults.networkMode,
           switchName: prefs.vmDefaults.networkMode === 'default-switch' ? 'Default Switch' : ''
         },
         isDisposable: true,
@@ -124,7 +126,7 @@ export function SandboxPage(): JSX.Element {
 
       {caps && !caps.ready ? (
         <Notice tone="warn">
-          <strong>Limited mode.</strong> {caps.reasons[0] ?? 'The Hyper-V backend is not ready.'} You can see saved sandboxes, but you cannot
+          <strong>Limited mode.</strong> {caps.reasons[0] ?? 'The backend is not ready.'} You can see saved sandboxes, but you cannot
           create or reset them yet.{' '}
           <button type="button" className="link-btn" onClick={() => navigate('help')}>
             Open Help &amp; Diagnostics
@@ -164,7 +166,7 @@ export function SandboxPage(): JSX.Element {
               <Button variant="primary" icon="sandbox" onClick={() => void createSandbox()} busy={creating} disabled={!canCreate}>
                 Create sandbox
               </Button>
-              {!ready ? <span className="muted">Needs a ready Hyper-V backend.</span> : null}
+              {!ready ? <span className="muted">Needs a ready {backendName} backend.</span> : null}
             </div>
           </div>
         </SectionCard>
@@ -178,7 +180,7 @@ export function SandboxPage(): JSX.Element {
               <strong>Install and prepare the guest.</strong> Install the OS and the tools you need.
             </li>
             <li>
-              <strong>Set the baseline.</strong> VYRON creates a Hyper-V checkpoint named "VYRON Baseline".
+              <strong>Set the baseline.</strong> VYRON creates a checkpoint named "VYRON Baseline".
             </li>
             <li>
               <strong>Work freely.</strong> Break things, run tests, install packages.
@@ -198,7 +200,7 @@ export function SandboxPage(): JSX.Element {
           <div className="sandbox-list">
             {sandboxes.map((vm) => {
               const expired = vm.expiresAt ? new Date(vm.expiresAt).getTime() < Date.now() : false
-              const notInHyperV = vm.lastKnownState === 'unknown'
+              const notInBackend = vm.lastKnownState === 'unknown'
               const vmBusy = busyId === vm.id
               return (
                 <article key={vm.id} className={`sandbox-card ${expired ? 'sandbox-expired' : ''}`}>
@@ -234,17 +236,17 @@ export function SandboxPage(): JSX.Element {
                     </span>
                     <span>Changed {timeAgo(vm.updatedAt)}</span>
                   </div>
-                  {notInHyperV ? <Notice tone="warn">VYRON did not find this sandbox in Hyper-V. Refresh the library or check Hyper-V Manager.</Notice> : null}
+                  {notInBackend ? <Notice tone="warn">VYRON did not find this sandbox in the backend. Refresh the library to check its state again.</Notice> : null}
                   {expired ? (
                     <Notice tone="warn">
                       This sandbox passed its expiry date. VYRON did not delete it. Open the sandbox to delete it yourself, or keep working.
                     </Notice>
                   ) : null}
                   <div className="sandbox-actions">
-                    <Button size="sm" variant="primary" icon="restart" onClick={() => setToReset(vm)} busy={vmBusy} disabled={!ready || notInHyperV}>
+                    <Button size="sm" variant="primary" icon="restart" onClick={() => setToReset(vm)} busy={vmBusy} disabled={!ready || notInBackend}>
                       Reset to baseline
                     </Button>
-                    <Button size="sm" icon="snapshots" onClick={() => void setBaseline(vm)} busy={vmBusy} disabled={!ready || notInHyperV} title="Create or keep a checkpoint named VYRON Baseline from the current state">
+                    <Button size="sm" icon="snapshots" onClick={() => void setBaseline(vm)} busy={vmBusy} disabled={!ready || notInBackend} title="Create or keep a checkpoint named VYRON Baseline from the current state">
                       Set baseline
                     </Button>
                     <Button size="sm" icon="edit" onClick={() => openVm(vm.id)}>
@@ -268,7 +270,7 @@ export function SandboxPage(): JSX.Element {
         >
           <p>The sandbox is restored to the "VYRON Baseline" checkpoint. Everything saved in the guest after the baseline is discarded.</p>
           <p>If the sandbox is running, VYRON powers it off first. The sandbox stays in your library, powered off.</p>
-          {!ready ? <p>This action needs a ready Hyper-V backend.</p> : null}
+          {!ready ? <p>This action needs a ready {backendName} backend.</p> : null}
         </ConfirmDialog>
       ) : null}
     </div>

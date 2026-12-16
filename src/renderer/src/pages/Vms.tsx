@@ -65,8 +65,8 @@ export function VmsPage(): JSX.Element {
     setSyncing(true)
     const ok = await syncVms()
     setSyncing(false)
-    if (ok) notify('info', 'VM states refreshed from Hyper-V')
-    else notify('error', 'Could not refresh VM states', 'The Hyper-V backend did not respond.')
+    if (ok) notify('info', `VM states refreshed from ${caps?.name ?? 'the backend'}`)
+    else notify('error', 'Could not refresh VM states', 'The backend did not respond.')
   }
 
   const togglePin = (id: string): void => {
@@ -122,13 +122,13 @@ export function VmsPage(): JSX.Element {
       <header className="page-head">
         <div>
           <h1 className="page-title">Virtual Machines</h1>
-          <p className="page-sub">Your VM library with lifecycle controls. All actions use the real Hyper-V backend.</p>
+          <p className="page-sub">Your VM library with lifecycle controls. All actions use the real backend on this PC.</p>
         </div>
         <div className="page-head-actions">
           <Button icon="refresh" onClick={() => void refresh()} busy={syncing} disabled={!caps?.detected}>
             Refresh states
           </Button>
-          <Button icon="export" onClick={openImport} disabled={!ready} title={ready ? 'Import an exported Hyper-V VM package' : 'Needs a ready Hyper-V backend'}>
+          <Button icon="export" onClick={openImport} disabled={!ready} title={ready ? `Import an exported ${caps?.name ?? ''} VM package` : 'Needs a ready backend'}>
             Import VM
           </Button>
           <Button variant="primary" icon="plus" onClick={() => navigate('create')}>
@@ -139,7 +139,7 @@ export function VmsPage(): JSX.Element {
 
       {caps && !caps.ready ? (
         <Notice tone="warn">
-          <strong>Limited mode.</strong> {caps.reasons[0] ?? 'The Hyper-V backend is not ready.'} You can view saved VM details. Lifecycle
+          <strong>Limited mode.</strong> {caps.reasons[0] ?? 'The backend is not ready.'} You can view saved VM details. Lifecycle
           controls stay disabled until the backend is ready.{' '}
           <button type="button" className="link-btn" onClick={() => navigate('help')}>
             View requirements
@@ -241,7 +241,7 @@ export function VmsPage(): JSX.Element {
                     <div>
                       <div className="vm-name">{vm.name}</div>
                       <div className="vm-sub">
-                        {vm.guestOsLabel} {vm.guestOsVersion} · Hyper-V
+                        {vm.guestOsLabel} {vm.guestOsVersion} · {vm.backend === 'qemu' ? 'QEMU' : 'Hyper-V'}
                       </div>
                     </div>
                   </div>
@@ -338,7 +338,7 @@ export function VmsPage(): JSX.Element {
       {showImport ? (
         <Modal
           title="Import VM package"
-          subtitle="Import a virtual machine exported from Hyper-V. Use Export in the VM details, or Hyper-V Manager, to make the package."
+          subtitle={`Import a virtual machine exported from ${caps?.name ?? 'the backend'}. Use Export in the VM details to make the package.`}
           onClose={() => (importing ? undefined : setShowImport(false))}
           size="md"
           footer={
@@ -354,7 +354,7 @@ export function VmsPage(): JSX.Element {
         >
           <div className="form-stack">
             {importError ? <ErrorBanner message={importError} onRetry={() => void runImport()} /> : null}
-            <Field label="Exported VM folder" hint="Select the folder that contains the exported .vmcx configuration file and the Virtual Hard Disks folder.">
+            <Field label="Exported VM folder" hint="Select the folder that Export created: it holds the VM configuration and its virtual disk.">
               <div className="input-row">
                 <input className="input" value={importFolder} onChange={(e) => setImportFolder(e.target.value)} placeholder="C:\\Users\\you\\Documents\\VYRON\\Exports\\MyVM" />
                 <Button icon="folder" onClick={() => void pickImportFolder()}>

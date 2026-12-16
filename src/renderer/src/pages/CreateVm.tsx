@@ -34,6 +34,10 @@ function safeStem(name: string): string {
 export function CreateVmPage(): JSX.Element {
   const { prefs, vms, readiness, notify, progress, setProgress, refreshVms, openVm, navigate, updatePrefs, refreshReadiness } = useApp()
   const caps = readiness?.backend ?? null
+  const backendName = caps?.name ?? 'Virtualization'
+  const isQemu = caps?.backend === 'qemu'
+  const diskExt = isQemu ? '.qcow2' : '.vhdx'
+  const networkModes = (Object.keys(NETWORK_MODE_INFO) as NetworkMode[]).filter((m) => !isQemu || m === 'default-switch' || m === 'none')
   const defaults = prefs.vmDefaults
 
   const [step, setStep] = useState(0)
@@ -67,7 +71,7 @@ export function CreateVmPage(): JSX.Element {
 
   const stem = safeStem(name || 'New VM')
   const vmPath = joinWin(folderRoot || '', stem)
-  const diskPath = useExistingDisk ? existingDiskPath.trim() : diskOverride ?? joinWin(vmPath, `${stem}.vhdx`)
+  const diskPath = useExistingDisk ? existingDiskPath.trim() : diskOverride ?? joinWin(vmPath, `${stem}${diskExt}`)
 
   const osOption = GUEST_OS_CATALOG.find((o) => o.label === osLabel) ?? GUEST_OS_CATALOG[GUEST_OS_CATALOG.length - 1]
   const versionOptions = osOption.versions
@@ -113,6 +117,14 @@ export function CreateVmPage(): JSX.Element {
   const validation = useMemo(() => validateCreateSpec(spec, vms, host), [spec, vms, host])
 
   useEffect(() => {
+    // QEMU supports only Default Switch (NAT) and Not connected.
+    if (isQemu && netMode !== 'default-switch' && netMode !== 'none') {
+      setNetMode('default-switch')
+      setSwitchName('Default Switch')
+    }
+  }, [isQemu, netMode])
+
+  useEffect(() => {
     if (!caps?.ready) return
     api.system
       .switches()
@@ -139,7 +151,7 @@ export function CreateVmPage(): JSX.Element {
       if (!useExistingDisk && diskOverride) {
         const diskErr = validateFolderPath(diskOverride, 'Disk file')
         if (diskErr) errs.push(diskErr)
-        else if (!/\.vhdx$/i.test(diskOverride)) errs.push('The disk file must end with .vhdx.')
+        else if (!diskOverride.toLowerCase().endsWith(diskExt)) errs.push(`The disk file must end with ${diskExt}.`)
       }
     }
     if (id === 'source' && isoPath) {
@@ -148,7 +160,7 @@ export function CreateVmPage(): JSX.Element {
       else if (!/\.iso$/i.test(isoPath)) errs.push('Installation media must be an .iso file.')
     }
     if (id === 'backend' && !caps?.ready) {
-      errs.push('The Hyper-V backend is not ready on this PC.')
+      errs.push(`The ${backendName} backend is not ready on this PC.`)
     }
     if (id === 'compute') {
       errs.push(...validation.errors.filter((e) => /CPU|processor|Memory|RAM|memory/i.test(e)))
@@ -157,12 +169,13 @@ export function CreateVmPage(): JSX.Element {
       if (useExistingDisk) {
         const existingErr = validateFolderPath(existingDiskPath, 'Existing virtual disk')
         if (existingErr) errs.push(existingErr)
-        else if (!/\.(vhdx|vhd)$/i.test(existingDiskPath.trim())) errs.push('The existing virtual disk must be a .vhdx or .vhd file.')
+        else if (!/\.(vhdx|vhd|qcow2|qcow|img|raw)$/i.test(existingDiskPath.trim()))
+          errs.push('The existing virtual disk must be a .vhdx, .vhd, .qcow2, .qcow, .img, or .raw file.')
       } else {
         errs.push(...validation.errors.filter((e) => /disk|GB|space/i.test(e)))
       }
     }
-    if (id === 'network' && (netMode === 'external' || netMode === 'internal') && !switchName.trim()) {
+    if (id === 'network' && !isQemu && (netMode === 'external' || netMode === 'internal') && !switchName.trim()) {
       errs.push('Select or enter the name of a Hyper-V virtual switch.')
     }
     return errs
@@ -203,7 +216,7 @@ export function CreateVmPage(): JSX.Element {
 
   const pickDiskFolder = async (): Promise<void> => {
     const picked = await api.dialog.pickFolder(vmPath)
-    if (picked) setDiskOverride(joinWin(picked, `${stem}.vhdx`))
+    if (picked) setDiskOverride(joinWin(picked, `${stem}${diskExt}`))
   }
 
   const pickExistingDisk = async (): Promise<void> => {
@@ -288,7 +301,7 @@ export function CreateVmPage(): JSX.Element {
         <header className="page-head">
           <div>
             <h1 className="page-title">Virtual machine created</h1>
-            <p className="page-sub">"{created.name}" was created in Hyper-V and added to your library.</p>
+            <p className="page-sub">"{created.name}" was created in {created.backend === 'qemu' ? 'QEMU' : 'Hyper-V'} and added to your library.</p>
           </div>
         </header>
         <SectionCard>
@@ -336,10 +349,10 @@ export function CreateVmPage(): JSX.Element {
       </header>
 
       {!readiness ? (
-        <Notice tone="info">Checking the Hyper-V backend…</Notice>
+        <Notice tone="info">Checking the virtualization backend…</Notice>
       ) : !caps?.ready ? (
         <Notice tone="warn">
-          <strong>You cannot create a VM yet.</strong> {caps?.reasons[0] ?? 'The Hyper-V backend is not ready.'}{' '}
+          <strong>You cannot create a VM yet.</strong> {caps?.reasons[0] ?? 'The backend is not ready.'}{' '}
           <button type="button" className="link-btn" onClick={() => navigate('help')}>
             Open Help &amp; Diagnostics
           </button>{' '}
@@ -391,7 +404,7 @@ export function CreateVmPage(): JSX.Element {
               <Field
                 label="Virtual machine name"
                 htmlFor="vm-name"
-                hint="Shown in the VYRON library and in Hyper-V Manager."
+                hint="Shown in the VYRON library and in the backend."
                 error={name.trim() ? validateVmName(name, vms) : null}
               >
                 <input id="vm-name" className="input" value={name} maxLength={63} onChange={(e) => setName(e.target.value)} placeholder="Example: Ubuntu Dev" autoFocus />
@@ -418,9 +431,9 @@ export function CreateVmPage(): JSX.Element {
                 </div>
               </div>
               {advanced ? (
-                <Field label="Custom disk file path (optional)" hint="Leave empty to use <VM folder>\<name>.vhdx. The file must end with .vhdx.">
+                <Field label="Custom disk file path (optional)" hint={`Leave empty to use <VM folder>\\<name>${diskExt}. The file must end with ${diskExt}.`}>
                   <div className="input-row">
-                    <input className="input" value={diskOverride ?? ''} onChange={(e) => setDiskOverride(e.target.value ? e.target.value : null)} placeholder={joinWin(vmPath, `${stem}.vhdx`)} />
+                    <input className="input" value={diskOverride ?? ''} onChange={(e) => setDiskOverride(e.target.value ? e.target.value : null)} placeholder={joinWin(vmPath, `${stem}${diskExt}`)} />
                     <Button icon="folder" onClick={() => void pickDiskFolder()}>
                       Browse
                     </Button>
@@ -433,7 +446,7 @@ export function CreateVmPage(): JSX.Element {
                 </Field>
               ) : null}
               <Notice tone="info">
-                Hyper-V registers the VM by its name. Names must be unique on this PC.
+                {backendName} registers the VM by its name. Names must be unique on this PC.
               </Notice>
             </div>
           ) : null}
@@ -501,8 +514,8 @@ export function CreateVmPage(): JSX.Element {
                 </Field>
               </div>
               <Notice tone="info">
-                <strong>Guest integration.</strong> Hyper-V does not provide shared folders, clipboard sync, drag and drop, or seamless
-                mode through VYRON. Install integration services inside the guest OS for the best experience.
+                <strong>Guest integration.</strong> The selected backend does not provide shared folders, clipboard sync, drag and drop,
+                or seamless mode through VYRON. Install guest tools inside the guest OS for the best experience.
               </Notice>
             </div>
           ) : null}
@@ -510,16 +523,20 @@ export function CreateVmPage(): JSX.Element {
           {step === 3 ? (
             <div className="form-stack">
               <h2 className="panel-title">Backend</h2>
-              <p className="panel-text">Only backends that can run on this PC are shown. VYRON uses the Hyper-V backend.</p>
+              <p className="panel-text">VYRON uses the best backend that can run on this PC. Hyper-V is used when it is ready. On Windows 11 Home, QEMU with WHPX is used.</p>
               <div className={`backend-option ${caps?.ready ? 'backend-option-ok' : 'backend-option-bad'}`}>
                 <div className="backend-option-icon">
                   <Icon name={caps?.ready ? 'check' : 'warning'} size={20} />
                 </div>
                 <div className="backend-option-text">
-                  <div className="backend-option-title">Hyper-V {caps?.ready ? '— ready' : '— not ready'}</div>
+                  <div className="backend-option-title">
+                    {backendName} {caps?.ready ? '— ready' : '— not ready'}
+                  </div>
                   <div className="backend-option-sub">
                     {caps?.ready
-                      ? `Hyper-V is enabled and running. ${caps.admin ? 'VYRON is running as administrator.' : 'Windows asks for administrator permission for VM operations.'}`
+                      ? isQemu
+                        ? 'QEMU runs with WHPX (Windows Hypervisor Platform). No administrator prompt is needed.'
+                        : `Hyper-V is enabled and running. ${caps.admin ? 'VYRON is running as administrator.' : 'Windows asks for administrator permission for VM operations.'}`
                       : caps?.reasons.join(' ') ?? 'Checking…'}
                   </div>
                 </div>
@@ -532,9 +549,15 @@ export function CreateVmPage(): JSX.Element {
                   <li>
                     <Icon name="check" size={14} /> Checkpoints, cloning, hardware settings while powered off
                   </li>
-                  <li>
-                    <Icon name="check" size={14} /> Console through Windows VM Connect {caps.features.console ? '' : '(VM Connect not installed)'}
-                  </li>
+                  {isQemu ? (
+                    <li>
+                      <Icon name="check" size={14} /> QEMU opens its own window when the VM starts
+                    </li>
+                  ) : (
+                    <li>
+                      <Icon name="check" size={14} /> Console through Windows VM Connect {caps.features.console ? '' : '(VM Connect not installed)'}
+                    </li>
+                  )}
                   <li className="feature-off">
                     <Icon name="x" size={14} /> Shared folders, clipboard sync, drag and drop, seamless mode — not supported by this backend
                   </li>
@@ -548,8 +571,17 @@ export function CreateVmPage(): JSX.Element {
                 </Notice>
               )}
               <Notice tone="info">
-                <strong>Which network modes work:</strong> {NETWORK_MODE_INFO['default-switch'].label} works on every Hyper-V install.
-                External and Internal switches must already exist in Hyper-V Manager.
+                {isQemu ? (
+                  <>
+                    <strong>Which network modes work:</strong> {NETWORK_MODE_INFO['default-switch'].label} (user-mode networking with outbound
+                    internet access) and {NETWORK_MODE_INFO['none'].label}. External and Internal switches are not available with QEMU in VYRON.
+                  </>
+                ) : (
+                  <>
+                    <strong>Which network modes work:</strong> {NETWORK_MODE_INFO['default-switch'].label} works on every Hyper-V install.
+                    External and Internal switches must already exist in Hyper-V Manager.
+                  </>
+                )}
               </Notice>
             </div>
           ) : null}
@@ -597,26 +629,28 @@ export function CreateVmPage(): JSX.Element {
           {step === 5 ? (
             <div className="form-stack">
               <h2 className="panel-title">Virtual disk</h2>
-              <p className="panel-text">Create a new VHDX virtual disk, or attach a virtual disk that already exists on this PC.</p>
+              <p className="panel-text">
+                Create a new virtual disk ({isQemu ? 'qcow2' : 'VHDX'}), or attach a virtual disk that already exists on this PC.
+              </p>
               <div className="mode-list" role="radiogroup" aria-label="Disk source">
                 <label className={`mode-option ${!useExistingDisk ? 'mode-option-active' : ''}`}>
                   <input type="radio" name="disksource" checked={!useExistingDisk} onChange={() => setUseExistingDisk(false)} />
                   <span>
                     <span className="mode-title">Create a new virtual disk</span>
-                    <span className="mode-short">VYRON makes a new VHDX file for the guest OS and your files.</span>
+                    <span className="mode-short">VYRON makes a new {isQemu ? 'qcow2' : 'VHDX'} file for the guest OS and your files.</span>
                   </span>
                 </label>
                 <label className={`mode-option ${useExistingDisk ? 'mode-option-active' : ''}`}>
                   <input type="radio" name="disksource" checked={useExistingDisk} onChange={() => setUseExistingDisk(true)} />
                   <span>
                     <span className="mode-title">Use an existing virtual disk</span>
-                    <span className="mode-short">Attach a .vhdx or .vhd you already have. The guest OS on that disk starts when you power on the VM.</span>
+                    <span className="mode-short">Attach an existing disk (.vhdx, .vhd, or .qcow2). The guest OS on that disk starts when you power on the VM.</span>
                   </span>
                 </label>
               </div>
               {useExistingDisk ? (
                 <>
-                  <Field label="Existing virtual disk file" hint="A .vhdx or .vhd file. VYRON does not change or delete the existing disk unless you later delete the VM and its files." error={existingDiskPath.trim() ? validateFolderPath(existingDiskPath, 'Existing virtual disk') : null}>
+                  <Field label="Existing virtual disk file" hint="A .vhdx, .vhd, .qcow2, .qcow, .img, or .raw file. VYRON does not change or delete the existing disk unless you later delete the VM and its files." error={existingDiskPath.trim() ? validateFolderPath(existingDiskPath, 'Existing virtual disk') : null}>
                     <div className="input-row">
                       <input className="input" value={existingDiskPath} onChange={(e) => setExistingDiskPath(e.target.value)} placeholder="C:\\VMs\\MyVM\\disk.vhdx" />
                       <Button icon="folder" onClick={() => void pickExistingDisk()}>
@@ -624,7 +658,7 @@ export function CreateVmPage(): JSX.Element {
                       </Button>
                     </div>
                   </Field>
-                  {existingDiskPath.trim() && !/\.(vhdx|vhd)$/i.test(existingDiskPath.trim()) ? <Notice tone="err">The existing virtual disk must be a .vhdx or .vhd file.</Notice> : null}
+                  {existingDiskPath.trim() && !/\.(vhdx|vhd|qcow2|qcow|img|raw)$/i.test(existingDiskPath.trim()) ? <Notice tone="err">The existing virtual disk must be a .vhdx, .vhd, .qcow2, .qcow, .img, or .raw file.</Notice> : null}
                   <Notice tone="warn">The existing disk is used in place. It is not copied. Do not attach the same disk to two running VMs at the same time.</Notice>
                 </>
               ) : (
@@ -681,7 +715,7 @@ export function CreateVmPage(): JSX.Element {
               <h2 className="panel-title">Network</h2>
               <p className="panel-text">Choose how the virtual machine connects to networks. VYRON does not add hidden port forwarding or covert network access.</p>
               <div className="mode-list" role="radiogroup" aria-label="Network mode">
-                {(Object.keys(NETWORK_MODE_INFO) as NetworkMode[]).map((mode) => {
+                {networkModes.map((mode) => {
                   const info = NETWORK_MODE_INFO[mode]
                   return (
                     <label key={mode} className={`mode-option ${netMode === mode ? 'mode-option-active' : ''}`}>
@@ -695,7 +729,7 @@ export function CreateVmPage(): JSX.Element {
                 })}
               </div>
               <Notice tone="info">{NETWORK_MODE_INFO[netMode].detail}</Notice>
-              {netMode === 'external' || netMode === 'internal' ? (
+              {!isQemu && (netMode === 'external' || netMode === 'internal') ? (
                 <Field
                   label="Hyper-V virtual switch"
                   hint={
@@ -723,8 +757,8 @@ export function CreateVmPage(): JSX.Element {
                 <h3 className="sub-title">
                   <Icon name="lock" size={16} /> Integration settings
                 </h3>
-                <Toggle checked={false} onChange={() => undefined} label="Shared folders" description="Not supported by the Hyper-V backend. VYRON does not grant guest access to host folders." disabled />
-                <Toggle checked={false} onChange={() => undefined} label="Clipboard sharing" description="Not supported by the Hyper-V backend." disabled />
+                <Toggle checked={false} onChange={() => undefined} label="Shared folders" description="Not supported by the selected backend. VYRON does not grant guest access to host folders." disabled />
+                <Toggle checked={false} onChange={() => undefined} label="Clipboard sharing" description="Not supported by the selected backend." disabled />
               </div>
             </div>
           ) : null}
@@ -746,7 +780,7 @@ export function CreateVmPage(): JSX.Element {
                 </div>
                 <div className="review-item">
                   <span className="review-label">Backend</span>
-                  <span className="review-value">Hyper-V</span>
+                  <span className="review-value">{backendName}</span>
                 </div>
                 <div className="review-item">
                   <span className="review-label">CPU</span>
@@ -759,7 +793,7 @@ export function CreateVmPage(): JSX.Element {
                 <div className="review-item">
                   <span className="review-label">Disk</span>
                   <span className="review-value">
-                    {spec.useExistingDisk ? 'Existing virtual disk (attached in place)' : `${spec.diskSizeGb} GB ${spec.diskFormat === 'dynamic' ? 'dynamic' : 'fixed'} VHDX`}
+                    {spec.useExistingDisk ? 'Existing virtual disk (attached in place)' : `${spec.diskSizeGb} GB ${spec.diskFormat === 'dynamic' ? 'dynamic' : 'fixed'} ${isQemu ? 'qcow2' : 'VHDX'}`}
                   </span>
                 </div>
                 <div className="review-item">
@@ -851,7 +885,7 @@ export function CreateVmPage(): JSX.Element {
               ) : null}
 
               <Notice tone="info">
-                <strong>Before you select Create:</strong> VYRON creates the VM registration, folders, and virtual disk in Hyper-V. If an
+                <strong>Before you select Create:</strong> VYRON creates the VM registration, folders, and virtual disk with {backendName}. If an
                 error occurs, VYRON removes the partial VM. OS licenses and installation media are your responsibility.
               </Notice>
 
@@ -859,7 +893,7 @@ export function CreateVmPage(): JSX.Element {
                 <div className="progress-box" role="status" aria-live="polite">
                   <ProgressBar percent={progress?.percent ?? 5} label="Creating virtual machine" />
                   <div className="progress-text">{progress?.message ?? 'Creating the virtual machine…'}</div>
-                  <div className="progress-hint">Do not close VYRON while Hyper-V creates the VM.</div>
+                  <div className="progress-hint">Do not close VYRON while {backendName} creates the VM.</div>
                 </div>
               ) : null}
             </div>

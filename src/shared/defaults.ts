@@ -12,8 +12,18 @@ export const APP_NAME = 'VYRON'
 export const APP_TAGLINE = 'Virtualization. Without limits.'
 export const APP_AUTHOR = 'Brail Studio'
 export const APP_FOUNDER = 'Amin'
-export const APP_VERSION = '1.0.0'
+export const APP_VERSION = '1.1.0'
 export const CHANGELOG: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: '1.1.0',
+    date: '2026-12-16',
+    notes: [
+      'New QEMU backend with WHPX (Windows Hypervisor Platform) for Windows 11 Home and PCs without Hyper-V.',
+      'VYRON picks Hyper-V when it is ready and QEMU otherwise. Each VM keeps its own backend.',
+      'QEMU VMs support create, lifecycle controls, checkpoints on qcow2 disks, clone, and export/import.',
+      'Updated Help, Settings, and readiness checks for both backends.'
+    ]
+  },
   {
     version: '1.0.0',
     date: '2026-12-15',

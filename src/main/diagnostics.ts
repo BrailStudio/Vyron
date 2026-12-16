@@ -1,6 +1,6 @@
 import type { BackendCapabilities, ReadinessCheck, ReadinessReport } from '@shared/types'
 import { runPowerShell, type PsResult } from './powershell'
-import { getCapabilities } from './backend/hyperv'
+import { getCapabilities } from './backend'
 import { dataFolder } from './logger'
 
 interface SystemRaw {
@@ -66,7 +66,7 @@ function buildChecks(sys: SystemRaw | null, backend: BackendCapabilities, sysErr
       id: 'os',
       label: 'Windows version',
       status: 'warn',
-      detail: `${sys.caption} (build ${sys.build}). Windows 10 support depends on the Hyper-V support matrix. Windows 11 is recommended.`,
+      detail: `${sys.caption} (build ${sys.build}). Windows 10 works with QEMU on version 1803 or later. Windows 11 is recommended.`,
       action: 'Keep Windows updated.'
     })
   } else {
@@ -103,11 +103,46 @@ function buildChecks(sys: SystemRaw | null, backend: BackendCapabilities, sysErr
     id: 'slat',
     label: 'Second Level Address Translation',
     status: sys.slat ? 'pass' : 'warn',
-    detail: sys.slat ? 'The CPU supports SLAT.' : 'VYRON could not confirm SLAT support. Hyper-V needs it.',
+    detail: sys.slat ? 'The CPU supports SLAT.' : 'VYRON could not confirm SLAT support. Hyper-V needs it; QEMU does not.',
     action: sys.slat ? null : 'Check the CPU specification from the manufacturer.'
   })
 
-  if (backend.featureState === 'enabled') {
+  if (backend.backend === 'qemu') {
+    checks.push({
+      id: 'hyperv',
+      label: 'Windows Hypervisor Platform feature',
+      status: backend.featureState === 'enabled' && backend.hypervisorPresent ? 'pass' : backend.featureState === 'enabled' ? 'warn' : 'fail',
+      detail:
+        backend.featureState === 'enabled'
+          ? backend.hypervisorPresent
+            ? 'Windows Hypervisor Platform is enabled and the hypervisor is active. QEMU uses WHPX for hardware acceleration.'
+            : 'Windows Hypervisor Platform is enabled but the hypervisor is not active yet. Restart Windows.'
+          : backend.featureState === 'disabled'
+            ? 'Windows Hypervisor Platform is turned off. Windows 11 Home includes this feature.'
+            : backend.featureState === 'absent'
+              ? 'Windows Hypervisor Platform is not available on this Windows edition.'
+              : 'VYRON could not read the Windows Hypervisor Platform feature state.',
+      action:
+        backend.featureState === 'enabled'
+          ? backend.hypervisorPresent
+            ? null
+            : 'Restart Windows to start the hypervisor.'
+          : backend.featureState === 'disabled'
+            ? 'Open "Turn Windows features on or off", tick "Windows Hypervisor Platform", then restart Windows.'
+            : backend.featureState === 'absent'
+              ? 'Windows 10 version 1803 or later, or Windows 11, is required for WHPX.'
+              : 'Open Help & Diagnostics for details.'
+    })
+    checks.push({
+      id: 'qemu',
+      label: 'QEMU backend files',
+      status: backend.detected ? 'pass' : 'fail',
+      detail: backend.detected
+        ? 'QEMU (qemu-system-x86_64.exe) was found on this PC.'
+        : 'QEMU was not found on this PC. Install QEMU for Windows, or set VYRON_QEMU_PATH to qemu-system-x86_64.exe.',
+      action: backend.detected ? null : 'Download QEMU for Windows from qemu.org/download and install it. Then select "Check again".'
+    })
+  } else if (backend.featureState === 'enabled') {
     checks.push({
       id: 'hyperv',
       label: 'Hyper-V Windows feature',
@@ -139,9 +174,9 @@ function buildChecks(sys: SystemRaw | null, backend: BackendCapabilities, sysErr
 
   checks.push({
     id: 'backend',
-    label: 'Virtualization backend (Hyper-V)',
+    label: `Virtualization backend (${backend.name})`,
     status: backend.ready ? 'pass' : 'fail',
-    detail: backend.ready ? 'Hyper-V is ready. VYRON can create and run virtual machines.' : backend.reasons[0] ?? 'The backend is not ready.',
+    detail: backend.ready ? `${backend.name} is ready. VYRON can create and run virtual machines.` : backend.reasons[0] ?? 'The backend is not ready.',
     action: backend.ready ? null : backend.reasons.length > 1 ? `Also: ${backend.reasons.slice(1).join(' ')}` : 'Follow the steps above, then select "Check again".'
   })
 

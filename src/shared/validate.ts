@@ -126,8 +126,8 @@ export function validateCreateSpec(
   if (diskPathError) errors.push(diskPathError)
 
   if (spec.useExistingDisk) {
-    if (!diskPathError && !/\.(vhdx|vhd)$/i.test(spec.diskPath)) {
-      errors.push('An existing virtual disk must be a .vhdx or .vhd file.')
+    if (!diskPathError && !/\.(vhdx|vhd|qcow2|qcow|img|raw)$/i.test(spec.diskPath)) {
+      errors.push('An existing virtual disk must be a .vhdx, .vhd, .qcow2, .qcow, .img, or .raw file.')
     }
   }
 

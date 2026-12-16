@@ -92,7 +92,7 @@ export function Sidebar(): JSX.Element {
         >
           <span className="status-dot" />
           <span className="backend-chip-text">
-            <span className="backend-chip-title">{backend?.ready ? 'Hyper-V ready' : readinessError ? 'Readiness check failed' : backend ? 'Limited mode' : 'Checking…'}</span>
+            <span className="backend-chip-title">{backend?.ready ? `${backend.name} ready` : readinessError ? 'Readiness check failed' : backend ? 'Limited mode' : 'Checking…'}</span>
             <span className="backend-chip-sub">{backend?.ready ? 'Backend is ready' : 'Virtualization is not available'}</span>
           </span>
         </button>

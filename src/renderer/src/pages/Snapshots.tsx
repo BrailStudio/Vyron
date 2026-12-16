@@ -14,7 +14,7 @@ export function SnapshotsPage(): JSX.Element {
       <header className="page-head">
         <div>
           <h1 className="page-title">Snapshots</h1>
-          <p className="page-sub">Browse, create, restore, and delete Hyper-V checkpoints for a virtual machine.</p>
+          <p className="page-sub">Browse, create, restore, and delete checkpoints for a virtual machine.</p>
         </div>
         <div className="page-head-actions">
           <Button icon="plus" onClick={() => navigate('create')}>
@@ -25,10 +25,10 @@ export function SnapshotsPage(): JSX.Element {
 
       {caps && !caps.ready ? (
         <Notice tone="warn">
-          <strong>Limited mode.</strong> {caps.reasons[0] ?? 'The Hyper-V backend is not ready.'} Checkpoints need a working Hyper-V backend.
+          <strong>Limited mode.</strong> {caps.reasons[0] ?? 'The backend is not ready.'} Checkpoints need a ready backend.
         </Notice>
       ) : null}
-      {caps?.ready && !caps.features.snapshots ? <Notice tone="warn">The Hyper-V backend on this PC does not report checkpoint support.</Notice> : null}
+      {caps?.ready && !caps.features.snapshots ? <Notice tone="warn">The {caps.name} backend on this PC does not report checkpoint support.</Notice> : null}
 
       {vms.length === 0 ? (
         <EmptyState
@@ -65,7 +65,7 @@ export function SnapshotsPage(): JSX.Element {
             {selected ? (
               <SectionCard
                 title={selected.name}
-                subtitle={`${selected.guestOsLabel} ${selected.guestOsVersion} · Hyper-V`}
+                subtitle={`${selected.guestOsLabel} ${selected.guestOsVersion} · ${selected.backend === 'qemu' ? 'QEMU' : 'Hyper-V'}`}
                 actions={
                   <Button size="sm" variant="ghost" icon="edit" onClick={() => openVm(selected.id)}>
                     VM details

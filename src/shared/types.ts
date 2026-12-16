@@ -1,6 +1,6 @@
 /** Shared types between main process, preload and renderer. */
 
-export type BackendId = 'hyperv'
+export type BackendId = 'hyperv' | 'qemu'
 
 export type VMState =
   | 'stopped'
@@ -21,7 +21,7 @@ export type GuestOsFamily = 'windows' | 'linux' | 'other'
 
 export interface NetworkAdapterConfig {
   mode: NetworkMode
-  /** Name of the Hyper-V virtual switch for 'external' and 'internal' modes. */
+  /** Name of the Hyper-V virtual switch for 'external' and 'internal' modes. Not used by QEMU. */
   switchName: string
 }
 
@@ -32,7 +32,7 @@ export interface VirtualMachine {
   guestOsFamily: GuestOsFamily
   guestOsLabel: string
   guestOsVersion: string
-  /** Folder that holds the Hyper-V configuration for this VM. */
+  /** Folder that holds the VM files (Hyper-V configuration or QEMU state files). */
   vmPath: string
   diskPath: string
   diskSizeGb: number
@@ -258,7 +258,7 @@ export interface UpdateCheckResult {
 }
 
 export interface ImportVmRequest {
-  /** Folder that contains an exported Hyper-V VM (a .vmcx file). */
+  /** Folder that contains an exported VM package (.vmcx for Hyper-V, vyron-qemu-vm.json for QEMU). */
   folder: string
   name: string
   /** copy = import as a copy into the default VM folder. register = register in place. */
